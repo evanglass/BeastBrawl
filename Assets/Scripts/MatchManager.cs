@@ -79,19 +79,9 @@ public class MatchManager : NetworkBehaviour
             NetworkManager.NetworkConfig.PlayerPrefab == null)
             return false;
 
-        var characters = new List<PlayerVisual.Character>
-        {
-            PlayerVisual.Character.Eagle,
-            PlayerVisual.Character.Bear,
-            PlayerVisual.Character.Cougar,
-            PlayerVisual.Character.Snake
-        };
-
         for (int slot = 0; slot < PlayersPerMatch; slot++)
         {
-            int characterIndex = UnityEngine.Random.Range(0, characters.Count);
-            PlayerVisual.Character character = characters[characterIndex];
-            characters.RemoveAt(characterIndex);
+            PlayerVisual.Character character = session.GetCharacter(slot);
             GameObject fighter = Instantiate(NetworkManager.NetworkConfig.PlayerPrefab);
             NetworkObject networkObject = fighter.GetComponent<NetworkObject>();
             localFighters.Add(networkObject);

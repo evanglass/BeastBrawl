@@ -14,17 +14,18 @@ public sealed class LocalGameSession : MonoBehaviour
 
     private readonly InputDevice[] controllers = new InputDevice[SlotCount];
     private readonly PlayerNetworkBridge[] fighters = new PlayerNetworkBridge[SlotCount];
-    private readonly Text[] slotLabels = new Text[SlotCount];
+    private readonly PlayerVisual.Character[] characters =
+    {
+        PlayerVisual.Character.Eagle,
+        PlayerVisual.Character.Bear,
+        PlayerVisual.Character.Cougar,
+        PlayerVisual.Character.Snake
+    };
     private readonly bool[] waitForRelease = new bool[SlotCount];
     private LANController host;
     private MatchManager match;
     private SceneLoader sceneLoader;
-    private GameObject panel;
-    private Text heading;
-    private Text instruction;
-    private Button startButton;
-    private Button backButton;
-    private Font font;
+    private LobbyUI lobby;
     private bool settingUp;
     private bool primaryJoined;
     private bool playing;
@@ -58,14 +59,16 @@ public sealed class LocalGameSession : MonoBehaviour
             (instance.playing && !instance.reconnecting && instance.match != null &&
                 instance.match.CurrentPhase == MatchManager.MatchPhase.Overview));
 
-    internal static Button PreferredMenuButton =>
-        instance != null && instance.panel.activeSelf
-            ? (instance.startButton.isActiveAndEnabled && instance.startButton.interactable
-                ? instance.startButton : instance.backButton)
-            : null;
+    internal static Button PreferredMenuButton => instance != null && instance.lobby != null
+        ? instance.lobby.PreferredLocalButton : null;
 
-    internal static Button ModalBackButton =>
-        instance != null && instance.panel.activeSelf ? instance.backButton : null;
+    internal static Button ModalBackButton => instance != null && instance.lobby != null
+        ? instance.lobby.LocalBackButton : null;
+
+    internal bool IsSettingUp => settingUp;
+    internal bool CanStart => settingUp && AllControllersJoined();
+    internal bool HasController(int slot) => controllers[slot] != null && (slot != 0 || !settingUp || primaryJoined);
+    internal PlayerVisual.Character GetCharacter(int slot) => characters[slot];
 
     internal static void RegisterMenu(GameObject menu, Button button)
     {
@@ -78,7 +81,7 @@ public sealed class LocalGameSession : MonoBehaviour
     {
         if (instance == null)
         {
-            var root = new GameObject("Local Game", typeof(RectTransform));
+            var root = new GameObject("Local Game");
             DontDestroyOnLoad(root);
             instance = root.AddComponent<LocalGameSession>();
         }
@@ -86,45 +89,22 @@ public sealed class LocalGameSession : MonoBehaviour
         if (instance.playing)
             return;
 
+        instance.lobby = FindFirstObjectByType<LobbyUI>();
+        if (instance.lobby == null)
+            return;
+
         instance.openedFrame = Time.frameCount;
         instance.controllers[0] = MenuController;
-        instance.settingUp = true;
-        mainMenu.SetActive(false);
-        instance.UpdatePanel("LOCAL GAME", "Press confirm on each controller to join.", "Back", true);
-        instance.backButton.Select();
-    }
-
-    private void Awake()
-    {
-        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-        var canvas = gameObject.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 21000;
-        var scaler = gameObject.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = .5f;
-        gameObject.AddComponent<GraphicRaycaster>();
-
-        var overlay = MakeImage("Local Game Panel", transform, new Color(.035f, .055f, .075f, .96f));
-        overlay.rectTransform.anchorMin = Vector2.zero;
-        overlay.rectTransform.anchorMax = Vector2.one;
-        overlay.rectTransform.sizeDelta = Vector2.zero;
-        panel = overlay.gameObject;
-        heading = MakeText(panel.transform, "", 58, new Vector2(0, 265), new Vector2(1100, 85));
-        instruction = MakeText(panel.transform, "", 32, new Vector2(0, 180), new Vector2(1100, 60));
-
-        for (int i = 0; i < SlotCount; i++)
+        for (int slot = 0; slot < SlotCount - 1; slot++)
         {
-            var card = MakeImage($"Player {i + 1} Slot", panel.transform, new Color(.13f, .23f, .34f));
-            Place(card.rectTransform, new Vector2((i - 1.5f) * 270, 10), new Vector2(250, 205));
-            MakeText(card.transform, $"PLAYER {i + 1}", 32, new Vector2(0, 49), new Vector2(220, 50));
-            slotLabels[i] = MakeText(card.transform, "", 27, new Vector2(0, -36), new Vector2(218, 96));
+            int other = UnityEngine.Random.Range(slot, SlotCount);
+            (instance.characters[slot], instance.characters[other]) =
+                (instance.characters[other], instance.characters[slot]);
         }
 
-        startButton = MakeButton("Start Local Match Button", "Start Match", new Vector2(182, -202), StartMatch);
-        backButton = MakeButton("Local Game Back Button", "Back", new Vector2(-182, -202), GoBack);
-        panel.SetActive(false);
+        instance.settingUp = true;
+        mainMenu.SetActive(false);
+        instance.lobby.ShowLocalControllers(instance);
     }
 
     private void Update()
@@ -135,7 +115,6 @@ public sealed class LocalGameSession : MonoBehaviour
             if (controllers[0] == null)
                 controllers[0] = FirstUnassignedController();
             JoinSetupControllers();
-            RefreshSlots();
         }
 
         if (!playing || sceneLoader.IsReturningToMenu || match == null || !match.IsSpawned)
@@ -147,7 +126,7 @@ public sealed class LocalGameSession : MonoBehaviour
             if (reconnecting)
             {
                 Resume();
-                panel.SetActive(false);
+                lobby.HideLocalControllers();
             }
             return;
         }
@@ -158,7 +137,6 @@ public sealed class LocalGameSession : MonoBehaviour
         if (reconnecting)
         {
             ReclaimControllers();
-            RefreshSlots();
             return;
         }
 
@@ -219,7 +197,7 @@ public sealed class LocalGameSession : MonoBehaviour
         return lostController;
     }
 
-    private void StartMatch()
+    internal void StartMatch()
     {
         if (!settingUp || !AllControllersJoined())
             return;
@@ -228,7 +206,7 @@ public sealed class LocalGameSession : MonoBehaviour
         sceneLoader = FindFirstObjectByType<SceneLoader>();
         if (host == null || sceneLoader == null || !host.StartLocalGame())
         {
-            instruction.text = "Could not start the local host. Try again.";
+            lobby.ShowLocalStartError();
             return;
         }
 
@@ -236,7 +214,7 @@ public sealed class LocalGameSession : MonoBehaviour
         playing = true;
         settingUp = false;
         Array.Clear(waitForRelease, 0, SlotCount);
-        panel.SetActive(false);
+        lobby.HideLocalControllers();
         try
         {
             if (match != null && match.SpawnLocalFighters(this))
@@ -268,8 +246,7 @@ public sealed class LocalGameSession : MonoBehaviour
             if (fighter != null)
                 fighter.ClearBufferedInput();
 
-        UpdatePanel("CONTROLLER DISCONNECTED", "Press confirm on a controller to reclaim the next missing slot.", "Return to Menu", false);
-        backButton.Select();
+        lobby.ShowLocalControllers(this);
     }
 
     private void ReclaimControllers()
@@ -299,7 +276,7 @@ public sealed class LocalGameSession : MonoBehaviour
         }
 
         Resume();
-        panel.SetActive(false);
+        lobby.HideLocalControllers();
     }
 
     private void Resume()
@@ -323,7 +300,7 @@ public sealed class LocalGameSession : MonoBehaviour
         return true;
     }
 
-    private void GoBack()
+    internal void GoBack()
     {
         if (playing)
             sceneLoader.ReturnToMenu();
@@ -348,7 +325,9 @@ public sealed class LocalGameSession : MonoBehaviour
         instance.playing = false;
         instance.settingUp = false;
         instance.primaryJoined = false;
-        instance.panel.SetActive(false);
+        if (instance.lobby != null)
+            instance.lobby.HideLocalControllers();
+        instance.lobby = null;
         if (mainMenu != null)
         {
             mainMenu.SetActive(true);
@@ -361,35 +340,6 @@ public sealed class LocalGameSession : MonoBehaviour
         Resume();
         if (instance == this)
             instance = null;
-    }
-
-    private void UpdatePanel(string title, string description, string back, bool setup)
-    {
-        heading.text = title;
-        instruction.text = description;
-        startButton.gameObject.SetActive(setup);
-        backButton.GetComponentInChildren<Text>().text = back;
-        Place((RectTransform)backButton.transform, new Vector2(setup ? -182 : 0, -202), new Vector2(340, 68));
-        panel.SetActive(true);
-        RefreshSlots();
-    }
-
-    private void RefreshSlots()
-    {
-        for (int i = 0; i < SlotCount; i++)
-        {
-            InputDevice device = controllers[i];
-            slotLabels[i].text = device == null ? (settingUp ? "Press confirm to join" : "Reconnect controller") :
-                settingUp && i == 0 && !primaryJoined ? "Press confirm to join" : device.displayName;
-        }
-        bool canStart = settingUp && AllControllersJoined();
-        if (canStart && !startButton.interactable)
-        {
-            startButton.interactable = true;
-            startButton.Select();
-        }
-        else
-            startButton.interactable = canStart;
     }
 
     internal static bool IsRockCandy(Joystick joystick) =>
@@ -405,42 +355,4 @@ public sealed class LocalGameSession : MonoBehaviour
             (device is Joystick joystick && ConfirmControl(device) != null &&
                 joystick.TryGetChildControl<ButtonControl>(IsRockCandy(joystick) ? "Button 1" : "Button 3") != null &&
                 joystick.TryGetChildControl<ButtonControl>("Button 4") != null));
-
-    private Button MakeButton(string name, string label, Vector2 position, UnityEngine.Events.UnityAction callback)
-    {
-        var image = MakeImage(name, panel.transform, new Color(.19f, .32f, .49f));
-        Place(image.rectTransform, position, new Vector2(340, 68));
-        var button = image.gameObject.AddComponent<Button>();
-        button.targetGraphic = image;
-        button.onClick.AddListener(callback);
-        MakeText(button.transform, label, 30, Vector2.zero, new Vector2(310, 58));
-        return button;
-    }
-
-    private static Image MakeImage(string name, Transform parent, Color color)
-    {
-        var image = new GameObject(name, typeof(RectTransform), typeof(Image)).GetComponent<Image>();
-        image.transform.SetParent(parent, false);
-        image.color = color;
-        return image;
-    }
-
-    private Text MakeText(Transform parent, string label, int size, Vector2 position, Vector2 dimensions)
-    {
-        var text = new GameObject("Label", typeof(RectTransform), typeof(Text)).GetComponent<Text>();
-        text.transform.SetParent(parent, false);
-        text.font = font;
-        text.text = label;
-        text.fontSize = size;
-        text.alignment = TextAnchor.MiddleCenter;
-        text.raycastTarget = false;
-        Place(text.rectTransform, position, dimensions);
-        return text;
-    }
-
-    private static void Place(RectTransform rect, Vector2 position, Vector2 dimensions)
-    {
-        rect.anchoredPosition = position;
-        rect.sizeDelta = dimensions;
-    }
 }

@@ -57,8 +57,98 @@ public class LobbyUI : MonoBehaviour
     [SerializeField]
     private Color localCardColor = new Color32(60, 94, 139, 255);
 
+    private LocalGameSession localControllers;
+    private Button localStart;
+    private Button localBack;
+    private Text localBackText;
+    private Canvas canvas;
+    private int normalSortingOrder;
+
+    internal Button LocalBackButton => localControllers != null ? localBack : null;
+    internal Button PreferredLocalButton =>
+        localControllers != null && localStart.isActiveAndEnabled && localStart.interactable ? localStart : LocalBackButton;
+
+    internal void ShowLocalControllers(LocalGameSession session)
+    {
+        if (localStart == null)
+        {
+            localStart = CloneReadyButton("Start Local Match Button", "Start Match");
+            localStart.onClick.AddListener(() => localControllers?.StartMatch());
+            localBack = CloneReadyButton("Local Game Back Button", "Back");
+            localBackText = localBack.GetComponentInChildren<Text>(true);
+            localBack.onClick.AddListener(() => localControllers?.GoBack());
+        }
+
+        localControllers = session;
+        canvas.sortingOrder = 21000;
+        statusText.text = session.IsSettingUp
+            ? "LOCAL GAME  •  PRESS CONFIRM TO JOIN"
+            : "CONTROLLER DISCONNECTED  •  PRESS CONFIRM TO REJOIN";
+        localBackText.text = session.IsSettingUp ? "Back" : "Return to Menu";
+        var readyRect = (RectTransform)readyButton.transform;
+        float offset = session.IsSettingUp ? readyRect.sizeDelta.x / 2f + 16f : 0f;
+        ((RectTransform)localStart.transform).anchoredPosition = readyRect.anchoredPosition + Vector2.right * offset;
+        ((RectTransform)localBack.transform).anchoredPosition = readyRect.anchoredPosition + Vector2.left * offset;
+        localStart.interactable = false;
+        RefreshLocalControllers();
+        localBack.Select();
+    }
+
+    internal void ShowLocalStartError() => statusText.text = "COULD NOT START LOCAL GAME. TRY AGAIN.";
+
+    internal void HideLocalControllers()
+    {
+        if (localControllers == null)
+            return;
+
+        localControllers = null;
+        localStart.gameObject.SetActive(false);
+        localBack.gameObject.SetActive(false);
+        lobbyPanel.SetActive(false);
+        canvas.sortingOrder = normalSortingOrder;
+    }
+
+    private Button CloneReadyButton(string name, string label)
+    {
+        Button button = Instantiate(readyButton, readyButton.transform.parent);
+        button.name = name;
+        button.onClick = new Button.ButtonClickedEvent();
+        button.GetComponentInChildren<Text>(true).text = label;
+        button.gameObject.SetActive(false);
+        return button;
+    }
+
+    private void RefreshLocalControllers()
+    {
+        bool setup = localControllers.IsSettingUp;
+        lobbyPanel.SetActive(true);
+        panelBackground.color = Color.white;
+        readyButton.gameObject.SetActive(false);
+        localStart.gameObject.SetActive(setup);
+        localBack.gameObject.SetActive(true);
+
+        for (int slot = 0; slot < playerCards.Length; slot++)
+        {
+            bool joined = localControllers.HasController(slot);
+            PlayerCard card = playerCards[slot];
+            card.background.gameObject.SetActive(true);
+            SetPlayerCard(card, $"Player {slot + 1}",
+                joined ? localControllers.GetCharacter(slot) : PlayerVisual.Character.None,
+                joined ? "" : setup ? "PRESS CONFIRM" : "RECONNECT", joined && slot == 0);
+        }
+
+        bool canStart = localControllers.CanStart;
+        if (canStart != localStart.interactable)
+        {
+            localStart.interactable = canStart;
+            (canStart ? localStart : localBack).Select();
+        }
+    }
+
     private void Awake()
     {
+        canvas = GetComponent<Canvas>();
+        normalSortingOrder = canvas.sortingOrder;
         readyButton.onClick.AddListener(ReadyUp);
     }
 
@@ -70,6 +160,12 @@ public class LobbyUI : MonoBehaviour
 
     private void Update()
     {
+        if (localControllers != null)
+        {
+            RefreshLocalControllers();
+            return;
+        }
+
         bool showLobby = matchManager != null && matchManager.IsSpawned && matchManager.IsClient &&
             NetworkManager.Singleton != null && NetworkManager.Singleton.IsConnectedClient &&
             (matchManager.CurrentPhase == MatchManager.MatchPhase.Lobby ||
@@ -105,12 +201,7 @@ public class LobbyUI : MonoBehaviour
 
             if (!occupied)
             {
-                card.background.color = card.background.sprite != null ? Color.Lerp(emptyCardColor, Color.white, .65f) : emptyCardColor;
-                card.playerName.text = "Waiting for player";
-                card.characterName.text = "";
-                card.playerNumber.text = "";
-                card.iconLabel.text = "+";
-                card.portrait.enabled = false;
+                SetPlayerCard(card, "Waiting for player", PlayerVisual.Character.None, "", false);
                 continue;
             }
 
@@ -119,16 +210,10 @@ public class LobbyUI : MonoBehaviour
             if (localPlayer)
                 localReady = player.ready;
 
-            Color cardColor = localPlayer ? localCardColor : playerCardColor;
-            card.background.color = card.background.sprite != null ? Color.Lerp(cardColor, Color.white, .75f) : cardColor;
-            card.playerName.text = player.playerName;
-            card.characterName.text = player.character.ToString().ToUpperInvariant();
-            card.playerNumber.text = overview
+            string detail = overview
                 ? (localPlayer ? "YOU  •  " : "") + (player.ready ? "READY" : "NOT READY")
                 : localPlayer ? "YOU" : "";
-            card.iconLabel.text = "";
-            card.portrait.sprite = GetPortrait(player.character);
-            card.portrait.enabled = card.portrait.sprite != null;
+            SetPlayerCard(card, player.playerName, player.character, detail, localPlayer);
         }
 
         readyButton.interactable = !localReady;
@@ -157,6 +242,20 @@ public class LobbyUI : MonoBehaviour
         {
             statusText.text = "WAITING FOR PLAYERS";
         }
+    }
+
+    private void SetPlayerCard(PlayerCard card, string name, PlayerVisual.Character character, string detail, bool highlighted)
+    {
+        bool occupied = character != PlayerVisual.Character.None;
+        Color color = occupied ? (highlighted ? localCardColor : playerCardColor) : emptyCardColor;
+        card.background.color = card.background.sprite != null
+            ? Color.Lerp(color, Color.white, occupied ? .75f : .65f) : color;
+        card.playerName.text = name;
+        card.characterName.text = occupied ? character.ToString().ToUpperInvariant() : "";
+        card.playerNumber.text = detail;
+        card.iconLabel.text = occupied ? "" : "+";
+        card.portrait.sprite = GetPortrait(character);
+        card.portrait.enabled = card.portrait.sprite != null;
     }
 
     private Sprite GetPortrait(PlayerVisual.Character character)
