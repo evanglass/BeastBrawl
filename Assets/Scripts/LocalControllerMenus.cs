@@ -4,13 +4,20 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
-using UnityEngine.InputSystem.Processors;
+using UnityEngine.InputSystem.Controls;
+using UnityEngine.InputSystem.Utilities;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>Local controller navigation for the existing menu event systems.</summary>
+[DefaultExecutionOrder(-90)]
 public sealed class LocalControllerMenus : MonoBehaviour
 {
+    private InputActionMap restrictedMap;
+    private InputAction restrictedSubmit;
+    private InputDevice restrictedController;
+    private Keyboard restrictedKeyboard;
+    private Mouse restrictedMouse;
     private readonly HashSet<InputAction> configured = new HashSet<InputAction>();
     private readonly HashSet<InputAction> configuredHat = new HashSet<InputAction>();
     private readonly Dictionary<InputActionAsset, bool> configuredPlayers = new Dictionary<InputActionAsset, bool>();
@@ -35,28 +42,48 @@ public sealed class LocalControllerMenus : MonoBehaviour
         if (events == null || !events.isActiveAndEnabled) return;
         var input = events.GetComponent<InputSystemUIInputModule>();
         if (input == null || !input.isActiveAndEnabled) return;
-        ConfigureSubmit(input.submit != null ? input.submit.action : null);
-        ConfigureNavigate(input.move != null ? input.move.action : null);
-        ConfigureCancel(input.cancel != null ? input.cancel.action : null);
-        if (IsRockCandy(Joystick.current)) ConfigureHat(input.move != null ? input.move.action : null, false);
+        InputAction submit = input.submit?.action;
+        InputAction move = input.move?.action;
+        ConfigureSubmit(submit);
+        ConfigureNavigate(move);
+        ConfigureCancel(input.cancel?.action);
 
-        if (PausePressed())
+        bool restricted = LocalGameSession.RestrictMenuControllers;
+        InputDevice primary = restricted ? LocalGameSession.MenuController : null;
+        Gamepad gamepad = restricted ? primary as Gamepad : Gamepad.current;
+        Joystick joystick = restricted ? primary as Joystick : Joystick.current;
+        RestrictMenuInput(restricted ? move?.actionMap : null, restricted ? submit : null, primary);
+        bool rock = LocalGameSession.IsRockCandy(joystick);
+        if (rock) ConfigureHat(move, false);
+        SetHatEnabled(move, rock);
+        if (restricted && MenuPresentation.IsIntroActive) return;
+
+        Button modalButton = LocalGameSession.PreferredMenuButton;
+        if (modalButton == null && PausePressed(gamepad, joystick))
         {
             var settings = FindFirstObjectByType<LocalAudioSettingsUI>();
             if (settings != null) settings.Toggle();
             return;
         }
 
-        if (BackPressed() && TryGoBack()) return;
+        if (BackPressed(gamepad, joystick) && TryGoBack()) return;
 
-        if (!ControllerUsed()) return;
+        bool confirm = LocalGameSession.ConfirmControl(restricted ? primary : joystick)?.wasPressedThisFrame == true;
+        if (!confirm && !ControllerUsed(gamepad, joystick)) return;
         var selected = events.currentSelectedGameObject;
+        if (modalButton != null && (selected == null || selected.transform.parent != modalButton.transform.parent))
+        {
+            modalButton.Select();
+            return;
+        }
+
         if (selected != null && selected.activeInHierarchy)
         {
             var selectable = selected.GetComponent<Selectable>();
             if (selectable != null && selectable.IsInteractable())
             {
-                if (JoystickSubmitPressed()) ExecuteEvents.Execute(selected, new BaseEventData(events), ExecuteEvents.submitHandler);
+                if (confirm && !LocalGameSession.SuppressMenuConfirm)
+                    ExecuteEvents.Execute(selected, new BaseEventData(events), ExecuteEvents.submitHandler);
                 return;
             }
         }
@@ -85,17 +112,22 @@ public sealed class LocalControllerMenus : MonoBehaviour
         if (fallback != null) events.SetSelectedGameObject(fallback.gameObject);
     }
 
-    private static bool BackPressed()
+    private static bool BackPressed(Gamepad gamepad, Joystick joystick)
     {
-        var gamepad = Gamepad.current;
         if (gamepad != null && gamepad.buttonEast.wasPressedThisFrame) return true;
-        var joystick = Joystick.current;
-        var right = joystick != null ? joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.ButtonControl>(IsRockCandy(joystick) ? "Button 3" : "Button 2") : null;
+        var right = joystick?.TryGetChildControl<ButtonControl>(LocalGameSession.IsRockCandy(joystick) ? "Button 3" : "Button 2");
         return right != null && right.wasPressedThisFrame;
     }
 
     private static bool TryGoBack()
     {
+        Button back = LocalGameSession.ModalBackButton;
+        if (back != null)
+        {
+            back.onClick.Invoke();
+            return true;
+        }
+
         var settings = FindFirstObjectByType<LocalAudioSettingsUI>();
         if (settings != null && settings.IsOpen) { settings.Close(); return true; }
         if (!SceneManager.GetSceneByName("MainMenu").isLoaded) return false;
@@ -131,6 +163,48 @@ public sealed class LocalControllerMenus : MonoBehaviour
         AddBindings(action, "<Gamepad>/leftStick", "<Joystick>/stick");
     }
 
+    private void RestrictMenuInput(InputActionMap map, InputAction submit, InputDevice controller)
+    {
+        if (restrictedSubmit != submit)
+        {
+            SetGamepadSubmitEnabled(restrictedSubmit, true);
+            restrictedSubmit = submit;
+            SetGamepadSubmitEnabled(restrictedSubmit, false);
+        }
+
+        if (map == restrictedMap && controller == restrictedController &&
+            Keyboard.current == restrictedKeyboard && Mouse.current == restrictedMouse)
+            return;
+
+        if (restrictedMap != null && restrictedMap != map)
+            restrictedMap.devices = null;
+
+        restrictedMap = map;
+        restrictedController = controller;
+        restrictedKeyboard = Keyboard.current;
+        restrictedMouse = Mouse.current;
+
+        if (map == null)
+            return;
+
+        var devices = new List<InputDevice>(3);
+        if (restrictedKeyboard != null) devices.Add(restrictedKeyboard);
+        if (restrictedMouse != null) devices.Add(restrictedMouse);
+        if (controller != null) devices.Add(controller);
+        map.devices = new ReadOnlyArray<InputDevice>(devices.ToArray());
+    }
+
+    private static void SetGamepadSubmitEnabled(InputAction submit, bool enabled)
+    {
+        if (submit == null)
+            return;
+
+        // ConfigureSubmit appends the sole enabled gamepad binding at the end.
+        int index = submit.bindings.Count - 1;
+        if (enabled) submit.RemoveBindingOverride(index);
+        else submit.ApplyBindingOverride(index, new InputBinding { overridePath = "" });
+    }
+
     private static void AddBindings(InputAction action, params string[] paths)
     {
         bool enabled = action.enabled;
@@ -155,43 +229,25 @@ public sealed class LocalControllerMenus : MonoBehaviour
         if (enabled) action.Enable();
     }
 
-    private static bool PausePressed()
+    private static bool PausePressed(Gamepad gamepad, Joystick joystick)
     {
-        var gamepad = Gamepad.current;
         if (gamepad != null && gamepad.startButton.wasPressedThisFrame) return true;
-        var joystick = Joystick.current;
-        var start = joystick != null ? joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.ButtonControl>(IsRockCandy(joystick) ? "Button 13" : "Button 10") : null;
+        var start = joystick?.TryGetChildControl<ButtonControl>(LocalGameSession.IsRockCandy(joystick) ? "Button 13" : "Button 10");
         return start != null && start.wasPressedThisFrame;
     }
 
-    private static bool ControllerUsed()
+    private static bool ControllerUsed(Gamepad gamepad, Joystick joystick)
     {
-        var gamepad = Gamepad.current;
         if (gamepad != null && (gamepad.leftStick.ReadValue().sqrMagnitude > .25f ||
             gamepad.dpad.ReadValue().sqrMagnitude > .25f || gamepad.buttonSouth.wasPressedThisFrame)) return true;
-        var joystick = Joystick.current;
         if (joystick == null) return false;
         if (joystick.stick.ReadValue().sqrMagnitude > .25f) return true;
-        if (IsRockCandy(joystick))
+        if (LocalGameSession.IsRockCandy(joystick))
         {
-            var hat = joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.AxisControl>("Axis 8");
+            var hat = joystick.TryGetChildControl<AxisControl>("Axis 8");
             if (hat != null && hat.ReadValue() >= -1.1f && hat.ReadValue() <= 1.1f) return true;
         }
-        var bottom = joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.ButtonControl>(IsRockCandy(joystick) ? "Button 2" : "Button 1");
-        return bottom != null && bottom.wasPressedThisFrame;
-    }
-
-    private static bool IsRockCandy(Joystick joystick)
-    {
-        return joystick != null && joystick.description.product != null &&
-            joystick.description.product.IndexOf("Rock Candy Wired Controller for Nintendo Switch", System.StringComparison.OrdinalIgnoreCase) >= 0;
-    }
-
-    private static bool JoystickSubmitPressed()
-    {
-        var joystick = Joystick.current;
-        var button = joystick != null ? joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.ButtonControl>(IsRockCandy(joystick) ? "Button 2" : "Button 1") : null;
-        return button != null && button.wasPressedThisFrame;
+        return LocalGameSession.ConfirmControl(joystick)?.wasPressedThisFrame == true;
     }
 
     private void ConfigurePlayerController()
@@ -202,13 +258,15 @@ public sealed class LocalControllerMenus : MonoBehaviour
             Joystick joystick = null;
             foreach (var device in player.devices) if (device is Joystick found) { joystick = found; break; }
             if (joystick == null) continue;
-            bool rock = IsRockCandy(joystick);
+            bool rock = LocalGameSession.IsRockCandy(joystick);
             if (configuredPlayers.TryGetValue(player.actions, out bool previous) && previous == rock) continue;
             configuredPlayers[player.actions] = rock;
             OverrideJoystick(player.actions.FindAction("Jump"), rock ? "Button 2" : "Button 1");
             OverrideJoystick(player.actions.FindAction("Punch"), rock ? "Button 1" : "Button 3");
             OverrideJoystick(player.actions.FindAction("Beast"), "Button 4");
-            if (rock) ConfigureHat(player.actions.FindAction("Move"), true);
+            InputAction move = player.actions.FindAction("Move");
+            if (rock) ConfigureHat(move, true);
+            SetHatEnabled(move, rock);
         }
     }
 
@@ -218,6 +276,21 @@ public sealed class LocalControllerMenus : MonoBehaviour
         for (int i = 0; i < action.bindings.Count; i++)
             if (action.bindings[i].path != null && action.bindings[i].path.StartsWith("<Joystick>/Button "))
                 action.ApplyBindingOverride(i, new InputBinding { overridePath = "<Joystick>/" + control });
+    }
+
+    private static void SetHatEnabled(InputAction action, bool enabled)
+    {
+        if (action == null) return;
+        for (int i = 0; i < action.bindings.Count; i++)
+        {
+            var binding = action.bindings[i];
+            if (binding.processors?.StartsWith("rockHat") != true)
+                continue;
+            if (enabled && binding.overridePath != null)
+                action.RemoveBindingOverride(i);
+            else if (!enabled && binding.overridePath == null)
+                action.ApplyBindingOverride(i, new InputBinding { overridePath = "" });
+        }
     }
 
     private void ConfigureHat(InputAction action, bool grouped)

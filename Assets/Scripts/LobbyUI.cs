@@ -79,7 +79,7 @@ public class LobbyUI : MonoBehaviour
              matchManager.CurrentPhase == MatchManager.MatchPhase.RoundCountdown);
 
         bool overview = showLobby && matchManager.CurrentPhase == MatchManager.MatchPhase.Overview &&
-            NetworkManager.Singleton.ServerTime.Time >= matchManager.PhaseDeadline;
+            matchManager.MatchTime >= matchManager.PhaseDeadline;
         bool countdown = showLobby && matchManager.CurrentPhase == MatchManager.MatchPhase.RoundCountdown;
 
         if (showLobby && matchManager.CurrentPhase == MatchManager.MatchPhase.Overview && !overview)
@@ -92,7 +92,8 @@ public class LobbyUI : MonoBehaviour
             return;
 
         panelBackground.color = new Color32(255, 255, 255, countdown ? (byte)0 : (byte)255);
-        readyButton.gameObject.SetActive(overview);
+        bool localGame = matchManager.IsLocalGame;
+        readyButton.gameObject.SetActive(overview && !localGame);
 
         bool localReady = false;
 
@@ -114,7 +115,7 @@ public class LobbyUI : MonoBehaviour
             }
 
             MatchManager.LobbyPlayer player = matchManager.GetPlayer(i);
-            bool localPlayer = player.clientId == NetworkManager.Singleton.LocalClientId;
+            bool localPlayer = !localGame && player.clientId == NetworkManager.Singleton.LocalClientId;
             if (localPlayer)
                 localReady = player.ready;
 
@@ -135,7 +136,7 @@ public class LobbyUI : MonoBehaviour
 
         if (matchManager.CurrentPhase == MatchManager.MatchPhase.LobbyCountdown)
         {
-            double remaining = matchManager.PhaseDeadline - NetworkManager.Singleton.ServerTime.Time;
+            double remaining = matchManager.PhaseDeadline - matchManager.MatchTime;
             statusText.text = $"MATCH STARTING IN  {Mathf.CeilToInt((float)System.Math.Max(0d, remaining))}";
         }
         else if (matchManager.CurrentPhase == MatchManager.MatchPhase.LoadingArena)
@@ -144,12 +145,12 @@ public class LobbyUI : MonoBehaviour
         }
         else if (overview)
         {
-            statusText.text = "READY UP";
+            statusText.text = localGame ? "PRESS CONFIRM ON EACH CONTROLLER" : "READY UP";
         }
         else if (countdown)
         {
             RoundManager round = matchManager.GetComponent<RoundManager>();
-            double remaining = round.FightStartTime - NetworkManager.Singleton.ServerTime.Time;
+            double remaining = round.FightStartTime - round.MatchTime;
             statusText.text = round.FightStartTime > 0 ? Mathf.Max(1, Mathf.CeilToInt((float)remaining)).ToString() : "";
         }
         else

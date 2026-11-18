@@ -43,7 +43,8 @@ public class MatchManager : NetworkBehaviour
     [SerializeField]
     private float resultsDuration = 10f;
 
-    private const int playersPerMatch = 4;
+    internal const int PlayersPerMatch = 4;
+    private readonly List<NetworkObject> localFighters = new(PlayersPerMatch);
 
     private List<LobbyPlayer> players = new();
     private SceneLoader sceneLoader;
@@ -64,6 +65,44 @@ public class MatchManager : NetworkBehaviour
     public MatchPhase CurrentPhase => phase.Value;
     public double PhaseDeadline => phaseDeadline.Value;
     public int PlayerCount => players.Count;
+    public bool IsLocalGame { get; private set; }
+    public bool IsPaused => IsLocalGame && LocalGameSession.IsPaused;
+    public double MatchTime => IsLocalGame ? Time.timeAsDouble : NetworkManager.ServerTime.Time;
+    internal IReadOnlyList<NetworkObject> LocalFighters => localFighters;
+
+    internal ulong GetFighterId(NetworkObject fighter) =>
+        IsLocalGame ? (ulong)localFighters.IndexOf(fighter) : fighter.OwnerClientId;
+
+    internal bool SpawnLocalFighters(LocalGameSession session)
+    {
+        if (!IsSpawned || !IsServer || !IsLocalGame || players.Count != 0 ||
+            NetworkManager.NetworkConfig.PlayerPrefab == null)
+            return false;
+
+        var characters = new List<PlayerVisual.Character>
+        {
+            PlayerVisual.Character.Eagle,
+            PlayerVisual.Character.Bear,
+            PlayerVisual.Character.Cougar,
+            PlayerVisual.Character.Snake
+        };
+
+        for (int slot = 0; slot < PlayersPerMatch; slot++)
+        {
+            int characterIndex = UnityEngine.Random.Range(0, characters.Count);
+            PlayerVisual.Character character = characters[characterIndex];
+            characters.RemoveAt(characterIndex);
+            GameObject fighter = Instantiate(NetworkManager.NetworkConfig.PlayerPrefab);
+            NetworkObject networkObject = fighter.GetComponent<NetworkObject>();
+            localFighters.Add(networkObject);
+            players.Add(new LobbyPlayer { clientId = (ulong)slot, playerName = $"Player {slot + 1}", character = character });
+            networkObject.Spawn();
+            fighter.GetComponent<PlayerVisual>().AssignCharacter((int)character);
+            session.PairFighter(slot, fighter.GetComponent<PlayerNetworkBridge>());
+        }
+
+        return true;
+    }
 
     [Rpc(SendTo.NotServer, InvokePermission = RpcInvokePermission.Server, Delivery = RpcDelivery.Unreliable)]
     public void SyncPlatformRpc(string key, Vector2 position, float rotation)
@@ -91,6 +130,8 @@ public class MatchManager : NetworkBehaviour
     {
         sceneLoader = FindFirstObjectByType<SceneLoader>();
         roundManager = GetComponent<RoundManager>();
+        LANController lan = FindFirstObjectByType<LANController>();
+        IsLocalGame = IsHost && lan != null && lan.IsLocalGame;
 
         if (IsServer)
         {
@@ -107,7 +148,8 @@ public class MatchManager : NetworkBehaviour
         if (IsClient)
         {
             phase.OnValueChanged += OnPhaseChanged;
-            LANController lan = FindFirstObjectByType<LANController>();
+            if (IsLocalGame)
+                return;
 
             RequestRosterRpc();
 
@@ -130,11 +172,13 @@ public class MatchManager : NetworkBehaviour
             phase.OnValueChanged -= OnPhaseChanged;
 
         players.Clear();
+        localFighters.Clear();
+        IsLocalGame = false;
     }
 
     private void Update()
     {
-        if (!IsSpawned || !IsServer)
+        if (!IsSpawned || !IsServer || IsPaused)
             return;
 
         switch (CurrentPhase)
@@ -165,7 +209,7 @@ public class MatchManager : NetworkBehaviour
                 break;
 
             case MatchPhase.RoundResults:
-                if (NetworkManager.ServerTime.Time >= phaseDeadline.Value)
+                if (MatchTime >= phaseDeadline.Value)
                     StartNextRound();
                 break;
 
@@ -180,7 +224,7 @@ public class MatchManager : NetworkBehaviour
         if (!HasFullLobby())
             return;
 
-        phaseDeadline.Value = NetworkManager.ServerTime.Time + Mathf.Max(0f, lobbyCountdownDuration);
+        phaseDeadline.Value = MatchTime + Mathf.Max(0f, lobbyCountdownDuration);
         phase.Value = MatchPhase.LobbyCountdown;
     }
 
@@ -193,7 +237,7 @@ public class MatchManager : NetworkBehaviour
             return;
         }
 
-        if (NetworkManager.ServerTime.Time < phaseDeadline.Value)
+        if (MatchTime < phaseDeadline.Value)
             return;
 
         StartArenaLoading();
@@ -230,7 +274,7 @@ public class MatchManager : NetworkBehaviour
             return;
 
         bool matchFinished = false;
-        ulong? winner = roundManager.RoundWinnerClientId;
+        ulong? winner = roundManager.RoundWinnerPlayerId;
 
         if (winner.HasValue)
         {
@@ -248,7 +292,7 @@ public class MatchManager : NetworkBehaviour
         }
 
         BroadcastRoster();
-        phaseDeadline.Value = matchFinished ? 0d : NetworkManager.ServerTime.Time + Mathf.Max(0f, resultsDuration);
+        phaseDeadline.Value = matchFinished ? 0d : MatchTime + Mathf.Max(0f, resultsDuration);
         phase.Value = matchFinished ? MatchPhase.MatchFinished : MatchPhase.RoundResults;
     }
 
@@ -284,7 +328,7 @@ public class MatchManager : NetworkBehaviour
             return;
         }
 
-        phaseDeadline.Value = NetworkManager.ServerTime.Time + Mathf.Max(0f, arenaPreviewDuration);
+        phaseDeadline.Value = MatchTime + Mathf.Max(0f, arenaPreviewDuration);
         phase.Value = MatchPhase.Overview;
     }
 
@@ -296,12 +340,17 @@ public class MatchManager : NetworkBehaviour
 
     private bool HasFullLobby()
     {
-        return players.Count == playersPerMatch && NetworkManager.ConnectedClients.Count == playersPerMatch;
+        if (players.Count != PlayersPerMatch)
+            return false;
+
+        return IsLocalGame
+            ? localFighters.TrueForAll(fighter => fighter != null && fighter.IsSpawned)
+            : NetworkManager.ConnectedClients.Count == PlayersPerMatch;
     }
 
     private void WaitForReadyPlayers()
     {
-        if (!HasFullLobby() || NetworkManager.ServerTime.Time < phaseDeadline.Value)
+        if (!HasFullLobby() || MatchTime < phaseDeadline.Value)
             return;
 
         foreach (LobbyPlayer player in players)
@@ -314,17 +363,27 @@ public class MatchManager : NetworkBehaviour
         phase.Value = MatchPhase.RoundCountdown;
     }
 
+    internal void ReadyLocalPlayer(int slot)
+    {
+        if (IsLocalGame && IsServer)
+            SetPlayerReady((ulong)slot);
+    }
+
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SetReadyRpc(RpcParams rpcParams = default)
     {
-        if (CurrentPhase != MatchPhase.Overview || NetworkManager.ServerTime.Time < phaseDeadline.Value)
-            return;
+        if (!IsLocalGame)
+            SetPlayerReady(rpcParams.Receive.SenderClientId);
+    }
 
-        ulong clientId = rpcParams.Receive.SenderClientId;
+    private void SetPlayerReady(ulong playerId)
+    {
+        if (IsPaused || CurrentPhase != MatchPhase.Overview || MatchTime < phaseDeadline.Value)
+            return;
 
         for (int i = 0; i < players.Count; i++)
         {
-            if (players[i].clientId != clientId || players[i].ready)
+            if (players[i].clientId != playerId || players[i].ready)
                 continue;
 
             LobbyPlayer player = players[i];
@@ -338,7 +397,7 @@ public class MatchManager : NetworkBehaviour
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void SubmitPlayerNameRpc(string playerName, RpcParams rpcParams = default)
     {
-        if (CurrentPhase != MatchPhase.Lobby && CurrentPhase != MatchPhase.LobbyCountdown)
+        if (IsLocalGame || (CurrentPhase != MatchPhase.Lobby && CurrentPhase != MatchPhase.LobbyCountdown))
             return;
 
         if (string.IsNullOrWhiteSpace(playerName))
@@ -366,7 +425,7 @@ public class MatchManager : NetworkBehaviour
             }
         }
 
-        if (players.Count >= playersPerMatch)
+        if (players.Count >= PlayersPerMatch)
             return;
 
         List<PlayerVisual.Character> availableCharacters = new()
@@ -395,7 +454,7 @@ public class MatchManager : NetworkBehaviour
 
     private void RemoveDisconnectedPlayer(ulong clientId)
     {
-        if (CurrentPhase == MatchPhase.MatchFinished)
+        if (IsLocalGame || CurrentPhase == MatchPhase.MatchFinished)
             return;
 
         bool removed = false;
@@ -427,6 +486,9 @@ public class MatchManager : NetworkBehaviour
 
     private void BroadcastRoster()
     {
+        if (IsLocalGame)
+            return;
+
         LobbyRoster roster = new LobbyRoster { players = players };
         ReceiveRosterRpc(JsonUtility.ToJson(roster));
     }
