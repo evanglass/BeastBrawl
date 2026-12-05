@@ -19,7 +19,7 @@ namespace Player.Bots
             if (beast.AutoAttack)
                 return PursueOrSearch(bot, enemy);
 
-            if (beast.HandlesAttack)
+            if (beast.HandlesAttack && beast is not BeetleBeast)
             {
                 Vector2 position = bot.transform.position;
                 Vector2 offset = BotBrain.SeenPosition(bot, enemy) - position;

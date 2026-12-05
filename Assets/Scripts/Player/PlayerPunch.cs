@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -152,6 +153,13 @@ public class PlayerPunch : NetworkBehaviour
         if (bearBeast)
             visual.PlayEffectRpc(CharacterSfxManager.Effect.BeastAttack);
 
+        ResolvePunch(bridge.Facing);
+    }
+
+    // Beetle checks the same hitbox throughout a dash and only hits each fighter once.
+    internal void ResolvePunch(int facing, HashSet<PlayerPunch> alreadyHit = null)
+    {
+        punchPivot.localScale = new Vector3(facing, 1f, 1f);
         ContactFilter2D filter = new ContactFilter2D();
         filter.SetLayerMask(LayerMask.GetMask("Players"));
         filter.useTriggers = false;
@@ -172,11 +180,12 @@ public class PlayerPunch : NetworkBehaviour
 
             PlayerPunch otherPunch = other.GetComponent<PlayerPunch>();
             if (otherPunch != null &&
-                bridge.CanAffect(otherPunch.bridge, playerBeast.AllowsFriendlyFire))
+                bridge.CanAffect(otherPunch.bridge, playerBeast.AllowsFriendlyFire) &&
+                (alreadyHit == null || (!otherPunch.playerState.Eliminated && alreadyHit.Add(otherPunch))))
             {
                 landed |= !otherPunch.playerState.Eliminated;
                 bool wasBeast = playerBeast.IsBeast;
-                otherPunch.ApplyPunch(bridge, playerBeast.GetPunchDamageMultiplier(), playerBeast.GetPunchKnockbackMultiplier());
+                otherPunch.ApplyPunch(facing, playerBeast.GetPunchDamageMultiplier(), playerBeast.GetPunchKnockbackMultiplier());
                 playerBeast.Attack(other);
                 if (wasBeast && !playerBeast.IsBeast)
                     break;
@@ -185,11 +194,12 @@ public class PlayerPunch : NetworkBehaviour
         if (trackSwing && landed) confirmedBotSwings.Value++;
     }
 
-    private void ApplyPunch(PlayerNetworkBridge attacker, float punchDamageMultiplier, float knockbackMultiplier)
+    private void ApplyPunch(int facing, float punchDamageMultiplier, float knockbackMultiplier)
     {
         if (!IsSpawned || !IsServer)
             return;
 
+        knockbackMultiplier *= playerBeast.IncomingKnockbackMultiplier;
         bool wasConscious = playerState.IsConscious;
         if (playerState.IsConscious && !playerState.Eliminated)
             GetComponent<PlayerVisual>().PlayEffectRpc(CharacterSfxManager.Effect.Hit);
@@ -210,7 +220,7 @@ public class PlayerPunch : NetworkBehaviour
         } else
         {
             rb.AddForce(Vector2.up * knockback.y, ForceMode2D.Impulse);
-            rb.AddForce(Vector2.right * knockback.x * attacker.Facing, ForceMode2D.Impulse);
+            rb.AddForce(Vector2.right * knockback.x * facing, ForceMode2D.Impulse);
         }
     }
 }

@@ -62,6 +62,7 @@ public class CharacterSfxManager : MonoBehaviour
     public CharacterSounds bear = new CharacterSounds();
     public CharacterSounds cougar = new CharacterSounds();
     public CharacterSounds snake = new CharacterSounds();
+    public CharacterSounds beetle = new CharacterSounds();
 
     [Header("Camera-relative sound")]
     [Tooltip("Overall sound-effects level, from 0% to 400%.")]
@@ -186,6 +187,7 @@ public class CharacterSfxManager : MonoBehaviour
             case PlayerVisual.Character.Bear: return bear;
             case PlayerVisual.Character.Cougar: return cougar;
             case PlayerVisual.Character.Snake: return snake;
+            case PlayerVisual.Character.Beetle: return beetle;
             default: return null;
         }
     }

@@ -47,6 +47,7 @@ public class GameGlobals : MonoBehaviour
 
     [Min(0f)] public float EagleAggressionMultiplier = 1f;
     [Min(0f)] public float BearAggressionMultiplier = 1f;
+    [Min(0f)] public float BeetleAggressionMultiplier = 1f;
     [Min(0f)] public float CougarAggressionMultiplier = 1f;
     [Min(0f)] public float SnakeAggressionMultiplier = 1f;
 
@@ -61,6 +62,7 @@ public class GameGlobals : MonoBehaviour
         {
             PlayerVisual.Character.Eagle => EagleAggressionMultiplier,
             PlayerVisual.Character.Bear => BearAggressionMultiplier,
+            PlayerVisual.Character.Beetle => BeetleAggressionMultiplier,
             PlayerVisual.Character.Cougar => CougarAggressionMultiplier,
             PlayerVisual.Character.Snake => SnakeAggressionMultiplier,
             PlayerVisual.Character.Hawk => HawkAggressionMultiplier,
@@ -85,6 +87,15 @@ public class GameGlobals : MonoBehaviour
     [Header("Bear")]
     public float bearMoveSpeedMultiplier = 0.5f;
     public float bearPunchDamageMultiplier = 3f;
+
+    [Header("Beetle")]
+    [Range(0f, 1f)] public float beetleDamageReduction = 0.75f;
+    [Range(0f, 1f)] public float beetleKnockbackReduction = 0.75f;
+    [Min(0f)] public float beetleAttackKnockbackMultiplier = 1f;
+    [Min(0f)] public float beetleMoveSpeedMultiplier = 1f;
+    [Min(0f)] public float beetleSpecialJumpHeight = 0.333f;
+    [Min(0f)] public float beetleSpecialDashSpeed = 14f;
+    [Min(0.02f)] public float beetleSpecialDashDuration = 0.25f;
 
     [Header("Cougar")]
     public float cougarMoveSpeedMultiplier = 3f;

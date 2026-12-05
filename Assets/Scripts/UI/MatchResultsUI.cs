@@ -1,4 +1,5 @@
 using System;
+using System.Text;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.UI;
@@ -23,6 +24,7 @@ public class MatchResultsUI : MonoBehaviour
     [SerializeField] private Image winnerPortrait;
     [SerializeField] private Image winnerAnimation;
     [SerializeField] private Button returnButton;
+    [SerializeField] private Sprite[] beetleFrames;
     [SerializeField] private Sprite[] hawkFrames;
     [SerializeField] private Sprite[] blackBearFrames;
     [SerializeField] private Sprite[] pantherFrames;
@@ -43,6 +45,11 @@ public class MatchResultsUI : MonoBehaviour
     private void Start()
     {
         returnButton.onClick.AddListener(ReturnToMenu);
+        CrystalText.Apply(title, display: true);
+        CrystalText.Apply(status);
+        status.supportRichText = true;
+        foreach (var row in rows)
+            CrystalText.Apply(row.playerName, CrystalText.PlayerName);
         networkManager = NetworkManager.Singleton;
         if (networkManager != null)
             networkManager.OnClientDisconnectCallback += OnClientDisconnected;
@@ -161,7 +168,9 @@ public class MatchResultsUI : MonoBehaviour
                 player.wins < matchManager.WinsRequired)
                 continue;
 
-            status.text = matchManager.IsTeamFight ? $"TEAM {matchManager.MatchWinnerTeam} WINS!" : player.playerName + " WINS!";
+            status.text = matchManager.IsTeamFight
+                ? $"TEAM {matchManager.MatchWinnerTeam} WINS!\n{WinningTeamNames()}"
+                : $"{ColorName(player.playerName)} WINS!";
             Sprite[] frames = GetFrames(player.character);
             if (frames.Length > 0)
             {
@@ -173,6 +182,25 @@ public class MatchResultsUI : MonoBehaviour
         }
     }
 
+    private string WinningTeamNames()
+    {
+        var names = new StringBuilder();
+        for (int i = 0; i < matchManager.PlayerCount; i++)
+        {
+            var player = matchManager.GetPlayer(i);
+            if (player.team != matchManager.MatchWinnerTeam) continue;
+            if (names.Length != 0) names.Append("  ·  ");
+            names.Append(ColorName(player.playerName));
+        }
+        return names.ToString();
+    }
+
+    private static string ColorName(string name)
+    {
+        string color = ColorUtility.ToHtmlStringRGB(CrystalText.PlayerName);
+        return $"<color=#{color}>{name.Replace('<', '‹').Replace('>', '›')}</color>";
+    }
+
     private Sprite[] GetFrames(PlayerVisual.Character character)
     {
         return character switch
@@ -181,6 +209,7 @@ public class MatchResultsUI : MonoBehaviour
             PlayerVisual.Character.Bear => bearFrames,
             PlayerVisual.Character.Cougar => cougarFrames,
             PlayerVisual.Character.Snake => snakeFrames,
+            PlayerVisual.Character.Beetle => beetleFrames,
             _ => Array.Empty<Sprite>()
         };
     }

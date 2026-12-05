@@ -26,7 +26,7 @@ public class CharacterTest : MonoBehaviour
         if (started)
             return;
 
-        GUILayout.BeginArea(new Rect(20, 20, 250, 320), GUI.skin.box);
+        GUILayout.BeginArea(new Rect(20, 20, 250, 350), GUI.skin.box);
         GUILayout.Label("Character test");
 
         foreach (PlayerVisual.Character character in System.Enum.GetValues(typeof(PlayerVisual.Character)))

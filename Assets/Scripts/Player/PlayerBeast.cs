@@ -15,6 +15,10 @@ public class PlayerBeast : NetworkBehaviour
     [SerializeField]
     private bool isBeast = false;
     public bool IsBeast => isBeast;
+    internal BeetleBeast ActiveBeetle => isBeast ? currentBeast as BeetleBeast : null;
+    internal float IncomingKnockbackMultiplier => ActiveBeetle != null
+        ? 1f - Mathf.Clamp01(GameGlobals.Instance.beetleKnockbackReduction)
+        : 1f;
     public bool AutoAttack => isBeast && currentBeast != null && currentBeast.AutoAttack;
     internal bool AllowsFriendlyFire => isBeast && currentBeast?.AllowsFriendlyFire == true;
     public Collider2D AttackArea => isBeast && currentBeast != null ? currentBeast.AttackArea : null;
@@ -144,7 +148,12 @@ public class PlayerBeast : NetworkBehaviour
         currentBeast = GetBeastForCharacter(character);
     }
 
-    internal Beast GetBeastForCharacter(PlayerVisual.Character character) => PlayerVisual.OriginalCharacter(character) switch
+    internal Beast GetBeastForCharacter(PlayerVisual.Character character)
+    {
+        if (character == PlayerVisual.Character.Beetle)
+            return GetComponent<BeetleBeast>();
+
+        return PlayerVisual.OriginalCharacter(character) switch
         {
             PlayerVisual.Character.Eagle => GetComponent<EagleBeast>(),
             PlayerVisual.Character.Bear => GetComponent<BearBeast>(),
@@ -152,4 +161,5 @@ public class PlayerBeast : NetworkBehaviour
             PlayerVisual.Character.Snake => GetComponent<SnakeBeast>(),
             _ => null
         };
+    }
 }

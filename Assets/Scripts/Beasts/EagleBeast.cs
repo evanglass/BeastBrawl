@@ -158,6 +158,7 @@ public class EagleBeast : Beast
                 if (!targetState.IsConscious)
                     knockback *= (IsHawk ? GameGlobals.Instance.unconsciousHawkKnockbackMultiplier : GameGlobals.Instance.unconsciousEagleKnockbackMultiplier);
 
+                knockback *= target.GetComponent<PlayerBeast>()?.IncomingKnockbackMultiplier ?? 1f;
                 target.AddForce(Vector2.right * boomDirection * knockback, ForceMode2D.Impulse);
             }
         }

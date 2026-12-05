@@ -300,6 +300,7 @@ MonoBehaviour:
     playerNumber: {fileID: 800100243}
     iconLabel: {fileID: 800100273}
     portrait: {fileID: 800101033}
+  beetlePortrait: {fileID: -117686120151596394, guid: fbfe420c8c505df1ac2188899c9f2d55, type: 3}
   hawkPortrait: {fileID: 21300004, guid: 8e8919fd04935c73954009b3dfe2f536, type: 3}
   blackBearPortrait: {fileID: 21300002, guid: 8e8919fd04935c73954009b3dfe2f536, type: 3}
   pantherPortrait: {fileID: 21300003, guid: 8e8919fd04935c73954009b3dfe2f536, type: 3}
@@ -5512,6 +5513,8 @@ MonoBehaviour:
   winnerPortrait: {fileID: 800103033}
   winnerAnimation: {fileID: 800103043}
   returnButton: {fileID: 800103054}
+  beetleFrames:
+  - {fileID: -117686120151596394, guid: fbfe420c8c505df1ac2188899c9f2d55, type: 3}
   hawkFrames:
   - {fileID: 21300004, guid: 8e8919fd04935c73954009b3dfe2f536, type: 3}
   blackBearFrames:
@@ -5545,6 +5548,18 @@ PrefabInstance:
     - target: {fileID: 1339473918439046106, guid: 8b79332fed93041458371ab2dd30c665, type: 3}
       propertyPath: m_Name
       value: CharacterSfxManager
+      objectReference: {fileID: 0}
+    - target: {fileID: 2258541154167890029, guid: 8b79332fed93041458371ab2dd30c665, type: 3}
+      propertyPath: beetle.attack.clip
+      value: 
+      objectReference: {fileID: 8300000, guid: 927cf3a0ff38c4ec09ce09aab9b0d1b9, type: 3}
+    - target: {fileID: 2258541154167890029, guid: 8b79332fed93041458371ab2dd30c665, type: 3}
+      propertyPath: beetle.attack.pitch
+      value: 0.65
+      objectReference: {fileID: 0}
+    - target: {fileID: 2258541154167890029, guid: 8b79332fed93041458371ab2dd30c665, type: 3}
+      propertyPath: beetle.attack.bitCrush
+      value: 0.136
       objectReference: {fileID: 0}
     - target: {fileID: 8151001785885455748, guid: 8b79332fed93041458371ab2dd30c665, type: 3}
       propertyPath: m_LocalPosition.x
@@ -5651,6 +5666,7 @@ MonoBehaviour:
   ChaseCooldownMax: 4
   EagleAggressionMultiplier: 0.95
   BearAggressionMultiplier: 1
+  BeetleAggressionMultiplier: 1
   CougarAggressionMultiplier: 0.9
   SnakeAggressionMultiplier: 0.8
   HawkAggressionMultiplier: 1.25
@@ -5667,6 +5683,13 @@ MonoBehaviour:
   eagleFlightDuration: 2
   bearMoveSpeedMultiplier: 0.5
   bearPunchDamageMultiplier: 3
+  beetleDamageReduction: 0.75
+  beetleKnockbackReduction: 0.75
+  beetleAttackKnockbackMultiplier: 1
+  beetleMoveSpeedMultiplier: 1
+  beetleSpecialJumpHeight: 0.333
+  beetleSpecialDashSpeed: 14
+  beetleSpecialDashDuration: 0.25
   cougarMoveSpeedMultiplier: 3
   cougarPunchCooldownMultiplier: 0.1
   snakeBiteDelay: 0.25
@@ -6567,11 +6590,10 @@ MonoBehaviour:
   horizontalPadding: 2
   verticalPadding: 2
   mode: 1
-  clusterRefresh: 0.15
-  clusterPersistence: 0.5
   mergeDistance: 8
   splitDistance: 11
   mergeSize: 9
+  pairMinimumSize: 7.5
   splitSize: 11
   finalTwoMaximumSize: 24
   maximumTrackingSpeed: 30

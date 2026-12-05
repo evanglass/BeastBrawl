@@ -24,7 +24,7 @@ EditorBuildSettings:
     path: Assets/Scenes/Arena_02.unity
     guid: aa9dc360f84c4fa479913d4a2633254b
   - enabled: 1
-    path: Assets/MusicSystem/Scenes/Music_Test.unity
+    path: Assets/Audio/Music/Scenes/Music_Test.unity
     guid: 7df0ec84b76cb442d90c98ee1a482a21
   - enabled: 1
     path: Assets/Scenes/Character_Test.unity

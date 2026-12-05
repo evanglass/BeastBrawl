@@ -28,7 +28,8 @@ public class PlayerVisual : NetworkBehaviour
         Hawk,
         BlackBear,
         Panther,
-        Mamba
+        Mamba,
+        Beetle
     }
 
     public static Character OriginalCharacter(Character value) => value switch
@@ -47,6 +48,7 @@ public class PlayerVisual : NetworkBehaviour
     [SerializeField] private RuntimeAnimatorController blackBearAnimator;
     [SerializeField] private RuntimeAnimatorController pantherAnimator;
     [SerializeField] private RuntimeAnimatorController mambaAnimator;
+    [SerializeField] private RuntimeAnimatorController beetleAnimator;
     private RuntimeAnimatorController originalAnimator;
     private Character animatedCharacter;
 
@@ -99,28 +101,24 @@ public class PlayerVisual : NetworkBehaviour
         spriteRenderer.enabled = showPlayer;
         beastMeterFill.parent.gameObject.SetActive(showPlayer);
 
-        if (animatedCharacter != PlayerCharacter)
-        {
-            animatedCharacter = PlayerCharacter;
-            var controller = animatedCharacter switch
-            {
-                Character.Hawk => hawkAnimator,
-                Character.BlackBear => blackBearAnimator,
-                Character.Panther => pantherAnimator,
-                Character.Mamba => mambaAnimator,
-                _ => originalAnimator
-            };
-            animator.runtimeAnimatorController = controller != null ? controller : originalAnimator;
-        }
+        UpdateAnimatorController();
 
-        var original = OriginalCharacter(PlayerCharacter);
         animator.SetBool("Walking", Walking);
         animator.SetBool("Conscious", Conscious);
         animator.SetBool("Beast", bridge.IsBeast);
-        animator.SetFloat("SnakeBeastSpeed", snakeBeastClipLength / Mathf.Max(bridge.SnakeBiteDelay, 0.02f));
-        if (bridge.IsBeast && original != Character.Bear) animator.ResetTrigger("Punch");
-        animator.SetInteger("Character", (int)original);
-        animator.SetInteger("Facing", Facing);
+        if (animatedCharacter == Character.Beetle && beetleAnimator != null)
+        {
+            if (bridge.IsBeast) animator.ResetTrigger("Punch");
+            if (!bridge.IsBeast || !Conscious) animator.ResetTrigger("BeetleDash");
+        }
+        else
+        {
+            var original = OriginalCharacter(PlayerCharacter);
+            animator.SetFloat("SnakeBeastSpeed", snakeBeastClipLength / Mathf.Max(bridge.SnakeBiteDelay, 0.02f));
+            if (bridge.IsBeast && original != Character.Bear) animator.ResetTrigger("Punch");
+            animator.SetInteger("Character", (int)original);
+            animator.SetInteger("Facing", Facing);
+        }
         beastMeterFill.localScale = new Vector3(Mathf.Clamp01(bridge.BeastMeter / 100f), 1f, 1f);
 
         if (beastMeterGraphic != null && displayedMeterTeam != bridge.TeamId)
@@ -130,6 +128,24 @@ public class PlayerVisual : NetworkBehaviour
         }
 
         spriteRenderer.flipX = Facing < 0;
+    }
+
+    private void UpdateAnimatorController()
+    {
+        if (animatedCharacter == PlayerCharacter)
+            return;
+
+        animatedCharacter = PlayerCharacter;
+        var controller = animatedCharacter switch
+        {
+            Character.Hawk => hawkAnimator,
+            Character.BlackBear => blackBearAnimator,
+            Character.Panther => pantherAnimator,
+            Character.Mamba => mambaAnimator,
+            Character.Beetle => beetleAnimator,
+            _ => originalAnimator
+        };
+        animator.runtimeAnimatorController = controller != null ? controller : originalAnimator;
     }
 
     [Rpc(SendTo.ClientsAndHost)]
@@ -158,6 +174,18 @@ public class PlayerVisual : NetworkBehaviour
     public void PlayBeastPunchRpc()
     {
         animator.SetTrigger("Punch");
+    }
+
+    [Rpc(SendTo.ClientsAndHost, InvokePermission = RpcInvokePermission.Server)]
+    public void PlayBeetleDashRpc(float duration)
+    {
+        if (PlayerCharacter != Character.Beetle || beetleAnimator == null)
+            return;
+
+        UpdateAnimatorController();
+        animator.SetFloat("BeetleDashSpeed", BeetleBeast.DashAnimationDuration / duration);
+        animator.SetTrigger("BeetleDash");
+        PlayLocalEffect(CharacterSfxManager.Effect.BeastAttack);
     }
 
     public void AssignCharacter(int characterIndex)

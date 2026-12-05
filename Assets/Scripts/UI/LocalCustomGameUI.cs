@@ -44,8 +44,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         menu = FindFirstObjectByType<LANConnect>();
         if (menu == null || menu.LocalMainMenu == null) return;
         buttonTemplate = menu.LocalMainMenu.GetComponentInChildren<Button>(true);
-        var text = buttonTemplate != null ? buttonTemplate.GetComponentInChildren<Text>(true) : null;
-        font = text != null ? text.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        font = CrystalText.BodyFont;
         Show("play");
     }
 
@@ -72,6 +71,9 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         rect.offsetMin = Vector2.zero; rect.offsetMax = Vector2.zero;
         var bg = screen.GetComponent<Image>();
         bg.color = new Color32(15, 30, 46, 255);
+#if !UNITY_SERVER || UNITY_EDITOR
+        MenuTheme.StyleBackground(bg);
+#endif
         screen.transform.SetAsLastSibling();
         Draw();
     }
@@ -97,6 +99,14 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         return label;
     }
 
+    private void Title(string text, float x, float y, float width, int size)
+    {
+        var label = Label(text, x, y, width, size);
+#if !UNITY_SERVER || UNITY_EDITOR
+        MenuTheme.StyleTitle(label);
+#endif
+    }
+
     private void Action(string text, float x, float y, float width, UnityEngine.Events.UnityAction action)
     {
         if (buttonTemplate == null) return;
@@ -106,21 +116,36 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         button.gameObject.SetActive(true);
         button.onClick = new Button.ButtonClickedEvent();
         button.onClick.AddListener(action);
+#if !UNITY_SERVER || UNITY_EDITOR
+        if (text == "Back") MenuTheme.StyleBackButton(button);
+        else MenuTheme.StyleButton(button);
+#endif
         var label = button.GetComponentInChildren<Text>(true);
         if (label != null) { label.text = text; label.fontSize = 27; }
     }
 
     private void NameField(float y)
     {
-        Label("PLAYER NAME", 0, y + 53, 640, 25);
+        Title("PLAYER NAME", 0, y + 53, 640, 25);
         var input = Instantiate(menu.LocalNameTemplate, screen.transform);
         input.gameObject.name = "Custom Player Name";
         Place(input.gameObject, 0, y, 620, 58);
         input.gameObject.SetActive(true);
         input.onValueChanged = new InputField.OnChangeEvent();
         input.onEndEdit = new InputField.EndEditEvent();
+#if !UNITY_SERVER || UNITY_EDITOR
+        MenuTheme.StyleInput(input);
+#endif
         input.text = playerName;
         input.onValueChanged.AddListener(value => playerName = value);
+    }
+
+    internal bool TryBack()
+    {
+        if (screen == null || screen.transform.Find("Back")?.GetComponent<Button>() is not Button back ||
+            !back.isActiveAndEnabled || !back.IsInteractable()) return false;
+        back.onClick.Invoke();
+        return true;
     }
 
     private void Close()
@@ -146,7 +171,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
     {
         if (page == "play")
         {
-            Label("PLAY GAME", 0, 320, 800, 48);
+            Title("PLAY GAME", 0, 320, 800, 48);
             Action("Online Game", 0, 160, 620, () =>
             {
                 Close();
@@ -171,7 +196,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         }
         else if (page == "custom")
         {
-            Label("CUSTOM GAME", 0, 320, 800, 48);
+            Title("CUSTOM GAME", 0, 320, 800, 48);
             Action("Start Custom Game", 0, 130, 620, () => {
                 if (virtualPlayer) { message = "Start the game from Player 1."; Show("custom"); }
                 else Back("host");
@@ -187,15 +212,15 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         {
             DrawHost();
         }
-        if (!string.IsNullOrEmpty(message)) Label(message, 0, -360, 1200, 24);
+        if (!string.IsNullOrEmpty(message)) CrystalText.Apply(Label(message, 0, -360, 1200, 24));
     }
 
     private void DrawBrowser()
     {
-        Label("CUSTOM GAMES", 0, 355, 900, 48);
+        Title("CUSTOM GAMES", 0, 355, 900, 48);
         NameField(240);
         const int pageSize = 4;
-        if (listings.Length == 0) Label("No joinable lobbies found.", 0, 65, 900, 26);
+        if (listings.Length == 0) CrystalText.Apply(Label("No joinable lobbies found.", 0, 65, 900, 26));
         for (int i = browserPage * pageSize; i < Mathf.Min(listings.Length, (browserPage + 1) * pageSize); i++)
         {
             int index = i;
@@ -277,7 +302,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 
     private void DrawHost()
     {
-        Label(page == "host" ? "START CUSTOM GAME" : "CUSTOM GAME LOBBY", 0, 430, 1100, 42);
+        Title(page == "host" ? "START CUSTOM GAME" : "CUSTOM GAME LOBBY", 0, 430, 1100, 42);
 #if UNITY_EDITOR
         bool offerSimulation = !virtualPlayer && GameGlobals.Instance?.simulationMode == true &&
             FindFirstObjectByType<LANController>()?.IsLocalEditorSession == true;
@@ -295,7 +320,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 #else
         if (page == "host") NameField(305);
 #endif
-        Label("ARENAS", -410, 200, 420, 28);
+        Title("ARENAS", -410, 200, 420, 28);
         for (int i = 0; i < scenes.Length; i++)
         {
             int index = i;
@@ -311,7 +336,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 #if UNITY_EDITOR
         botsOnly = simulation;
 #endif
-        Label(botsOnly ? "SIMULATION SETTINGS" : "MATCH SETTINGS", 390, 210, 690, 28);
+        Title(botsOnly ? "SIMULATION OPTIONS" : "MATCH OPTIONS", 390, 210, 690, 28);
         Action(MatchRules.ModeLabel(mode, teamSize), 390, 145, 530, () =>
         {
             mode = mode == MatchGameMode.TeamFight ? MatchGameMode.FreeForAll : MatchGameMode.TeamFight;
@@ -342,8 +367,10 @@ public sealed class LocalCustomGameUI : MonoBehaviour
                 team == 0 ? 520 : 330, () =>
                 {
                     int choice = roster[slot];
-                    roster[slot] = choice == MatchRules.LastCharacterForTeam(team) ? MatchRules.RandomBot :
-                        choice == MatchRules.RandomBot ? (botsOnly ? 1 : MatchRules.Human) : choice + 1;
+                    int next = MatchRules.NextCharacter(choice, team);
+                    roster[slot] = choice == MatchRules.RandomBot
+                        ? (botsOnly ? (int)PlayerVisual.Character.Eagle : MatchRules.Human)
+                        : (next == MatchRules.Human ? MatchRules.RandomBot : next);
                     Show("host");
                 });
         }
@@ -357,6 +384,8 @@ public sealed class LocalCustomGameUI : MonoBehaviour
             input.onEndEdit = new InputField.EndEditEvent();
             input.contentType = InputField.ContentType.IntegerNumber;
             input.characterLimit = 3;
+            if (input.placeholder is Text prompt) prompt.text = "Enter round count";
+            MenuTheme.StyleInput(input);
             input.text = simulationRounds;
             input.onValueChanged.AddListener(value => simulationRounds = value);
             input.gameObject.SetActive(true);

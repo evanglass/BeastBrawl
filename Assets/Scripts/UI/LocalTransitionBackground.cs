@@ -31,13 +31,8 @@ public sealed class LocalTransitionBackground : MonoBehaviour
         rect.offsetMin = rect.offsetMax = Vector2.zero;
         background = image.GetComponent<Image>();
         background.raycastTarget = false;
-        Texture2D texture = Resources.Load<Texture2D>("MenuArt/Background");
-        if (texture != null)
-        {
-            texture.filterMode = FilterMode.Point;
-            background.sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f));
-        }
-        else background.color = new Color(.035f, .055f, .075f, 1f);
+        background.color = new Color(.035f, .055f, .075f, 1f);
+        MenuTheme.StyleBackground(background);
         UpdateVisibility();
         SceneManager.sceneLoaded += SceneChanged;
         SceneManager.sceneUnloaded += SceneUnloaded;

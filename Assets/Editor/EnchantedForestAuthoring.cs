@@ -248,7 +248,7 @@ internal static class EnchantedForestAuthoring
 
     private static void PreviewFighter(Transform parent, string character, string clipName, float x, float floor)
     {
-        var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"Assets/Sprite Sheets/{character}/{clipName}.anim");
+        var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>($"Assets/Art/Characters/{character}/{clipName}.anim");
         var sprite = AnimationUtility.GetObjectReferenceCurveBindings(clip)
             .SelectMany(binding => AnimationUtility.GetObjectReferenceCurve(clip, binding))
             .Select(frame => frame.value).OfType<Sprite>().FirstOrDefault();

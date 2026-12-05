@@ -89,7 +89,12 @@ public class PlayerMove : NetworkBehaviour
         if (!IsSpawned)
             return;
 
-        if ((!IsOwner || (IsServer && bridge.IsBotControlled)) && bridge.MoveHorizontal != 0f)
+        var beetle = playerBeast.ActiveBeetle;
+        if (beetle != null && beetle.DashFacing != 0)
+        {
+            Facing = beetle.DashFacing;
+        }
+        else if ((!IsOwner || (IsServer && bridge.IsBotControlled)) && bridge.MoveHorizontal != 0f)
         {
             Facing = (int)Mathf.Sign(bridge.MoveHorizontal);
         }
@@ -142,6 +147,14 @@ public class PlayerMove : NetworkBehaviour
         if (onWall && Mathf.Abs(bridge.MoveHorizontal) > 0f && yVelocity < -GameGlobals.Instance.wallSlidingSpeed)
         {
             yVelocity = -GameGlobals.Instance.wallSlidingSpeed;
+        }
+
+        // The dash supplies a free launch. Only the regular jump below spends a jump.
+        if (beetle != null && beetle.StepDash(onFloor, out float dashSpeed, out float launchSpeed))
+        {
+            newSpeed = dashSpeed;
+            if (launchSpeed > 0f)
+                yVelocity = Mathf.Max(yVelocity, launchSpeed);
         }
 
         rb.linearVelocity = new Vector2(newSpeed, yVelocity);

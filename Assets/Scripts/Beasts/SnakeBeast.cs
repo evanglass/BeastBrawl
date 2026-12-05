@@ -79,7 +79,7 @@ public class SnakeBeast : Beast
         if (biteTimer > 0f)
             return;
 
-        targetState.KnockOut();
+        targetState.ReceiveAssassination();
         playerBeast.EndBeast();
     }
 

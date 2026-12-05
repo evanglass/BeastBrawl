@@ -37,6 +37,7 @@ public class LobbyUI : MonoBehaviour
     [SerializeField]
     private PlayerCard[] playerCards;
 
+    [SerializeField] private Sprite beetlePortrait;
     [SerializeField] private Sprite hawkPortrait;
     [SerializeField] private Sprite blackBearPortrait;
     [SerializeField] private Sprite pantherPortrait;
@@ -68,11 +69,19 @@ public class LobbyUI : MonoBehaviour
     private Button leaveLobbyButton;
     private Button characterButton;
     private int selectedCharacter;
+    private int selectedTeam;
 
     private void Awake()
     {
         readyButton.onClick.AddListener(ReadyUp);
+        foreach (var card in playerCards)
+        {
+            card.characterName.fontSize = Mathf.Max(card.characterName.fontSize, 22);
+            card.characterName.color = new Color32(235, 237, 233, 255);
+        }
     }
+
+    private void Start() => CrystalText.Apply(statusText, display: true);
 
     private void CreateCustomControls()
     {
@@ -87,7 +96,7 @@ public class LobbyUI : MonoBehaviour
             rect.anchorMax = new Vector2(.47f + i * .45f, .73f);
             rect.offsetMin = rect.offsetMax = Vector2.zero;
             var text = obj.GetComponent<Text>();
-            text.font = statusText.font;
+            text.font = CrystalText.BodyFont;
             text.fontSize = 28;
             text.resizeTextForBestFit = true;
             text.resizeTextMinSize = 13;
@@ -99,11 +108,14 @@ public class LobbyUI : MonoBehaviour
         }
 
         switchTeamButton = MakeLobbyButton("SWITCH TEAM", -180, () => matchManager.SwitchTeamRpc());
-        leaveLobbyButton = MakeLobbyButton("LEAVE LOBBY", 180, LeaveLobby);
+        leaveLobbyButton = MakeLobbyButton("Back", 0, LeaveLobby);
+#if !UNITY_SERVER || UNITY_EDITOR
+        MenuTheme.StyleBackButton(leaveLobbyButton);
+#endif
         characterButton = MakeLobbyButton("CHARACTER", 0, () =>
         {
-            int next = selectedCharacter >= MatchRules.LastCharacterForTeam(2) ? 1 : selectedCharacter + 1;
-            matchManager.ChooseCustomCharacterRpc(next);
+            int next = MatchRules.NextCharacter(selectedCharacter, selectedTeam);
+            matchManager.ChooseCustomCharacterRpc(next == MatchRules.Human ? (int)PlayerVisual.Character.Eagle : next);
         });
         var characterRect = (RectTransform)characterButton.transform;
         characterRect.anchoredPosition = new Vector2(0, 123);
@@ -122,6 +134,14 @@ public class LobbyUI : MonoBehaviour
         var text = button.GetComponentInChildren<Text>(true);
         if (text != null) text.text = label;
         return button;
+    }
+
+    internal bool TryBack()
+    {
+        if (leaveLobbyButton == null || !leaveLobbyButton.isActiveAndEnabled || !leaveLobbyButton.IsInteractable())
+            return false;
+        leaveLobbyButton.onClick.Invoke();
+        return true;
     }
 
     private void LeaveLobby()
@@ -169,10 +189,11 @@ public class LobbyUI : MonoBehaviour
         characterButton.gameObject.SetActive(canChoose);
         if (canChoose)
         {
-            for (int slot = matchManager.TeamSize; slot < matchManager.TeamSize * 2; slot++)
+            for (int slot = 0; slot < matchManager.RequiredPlayers; slot++)
             {
                 if (!matchManager.TryGetSlot(slot, out var player) || player.isBot || player.clientId != localId) continue;
                 selectedCharacter = (int)player.character;
+                selectedTeam = player.team;
                 var characterLabel = characterButton.GetComponentInChildren<Text>(true);
                 if (characterLabel != null) characterLabel.text = "CHARACTER · " + PlayerVisual.CharacterName(player.character);
                 break;
@@ -181,8 +202,7 @@ public class LobbyUI : MonoBehaviour
         bool canLeave = matchManager.CustomGame &&
             (phase == MatchManager.MatchPhase.Lobby || phase == MatchManager.MatchPhase.LobbyCountdown);
         leaveLobbyButton.gameObject.SetActive(canLeave);
-        var label = leaveLobbyButton.GetComponentInChildren<Text>(true);
-        if (label != null) label.text = matchManager.IsLobbyHost(localId) ? "CANCEL LOBBY" : "LEAVE LOBBY";
+
     }
 
     private void ReadyUp()
@@ -301,6 +321,7 @@ public class LobbyUI : MonoBehaviour
             PlayerVisual.Character.Bear => bearPortrait,
             PlayerVisual.Character.Cougar => cougarPortrait,
             PlayerVisual.Character.Snake => snakePortrait,
+            PlayerVisual.Character.Beetle => beetlePortrait,
             PlayerVisual.Character.Hawk => hawkPortrait,
             PlayerVisual.Character.BlackBear => blackBearPortrait,
             PlayerVisual.Character.Panther => pantherPortrait,

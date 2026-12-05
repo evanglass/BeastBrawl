@@ -191,17 +191,18 @@ public class MatchManager : NetworkBehaviour
     }
 
     public bool CanChooseCustomCharacter(ulong clientId) =>
-        IsSpawned && customAvailable.Value && IsTeamFight &&
+        IsSpawned && customAvailable.Value &&
         (CurrentPhase == MatchPhase.Lobby || CurrentPhase == MatchPhase.LobbyCountdown) &&
-        players.Exists(player => !player.isBot && player.clientId == clientId && player.team == 2);
+        players.Exists(player => !player.isBot && player.clientId == clientId);
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
     public void ChooseCustomCharacterRpc(int choice, RpcParams rpcParams = default)
     {
         ulong clientId = rpcParams.Receive.SenderClientId;
-        if (!CanChooseCustomCharacter(clientId) || !MatchRules.CharacterAllowed(choice, 2)) return;
+        if (!CanChooseCustomCharacter(clientId)) return;
         int index = players.FindIndex(player => !player.isBot && player.clientId == clientId);
         var player = players[index];
+        if (!MatchRules.CharacterAllowed(choice, player.team)) return;
         if (!NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(player.objectId, out var fighter)) return;
         player.character = (PlayerVisual.Character)choice;
         players[index] = player;
@@ -279,7 +280,7 @@ public class MatchManager : NetworkBehaviour
             if (characterId == MatchRules.Human) continue;
             int team = MatchRules.TeamForSlot(GameMode, TeamSize, slot);
             if (characterId == MatchRules.RandomBot)
-                characterId = UnityEngine.Random.Range((int)PlayerVisual.Character.Eagle, MatchRules.LastCharacterForTeam(team) + 1);
+                characterId = MatchRules.RandomCharacter(team);
 
             var obj = Instantiate(prefab).GetComponent<NetworkObject>();
             if (workers != null && workers.Count > 0)

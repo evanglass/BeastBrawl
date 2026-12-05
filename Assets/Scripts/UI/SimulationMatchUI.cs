@@ -25,7 +25,7 @@ public sealed class SimulationMatchUI : MonoBehaviour
         match = manager;
         if (canvasRoot != null) return;
 
-        font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        font = CrystalText.BodyFont;
         canvasRoot = new GameObject("Simulation UI", typeof(RectTransform), typeof(Canvas),
             typeof(CanvasScaler), typeof(GraphicRaycaster));
         canvasRoot.transform.SetParent(transform, false);
@@ -47,11 +47,14 @@ public sealed class SimulationMatchUI : MonoBehaviour
         resetButton.onClick.AddListener(match.ResetSimulationRound);
 
         var final = Panel("Simulation results", canvasRoot.transform, new Color(0.04f, 0.08f, 0.13f, 0.98f));
+        MenuTheme.StyleBackground(final.GetComponent<Image>());
         final.anchorMin = Vector2.zero;
         final.anchorMax = Vector2.one;
         final.offsetMin = final.offsetMax = Vector2.zero;
         finalPanel = final.gameObject;
         finalTitle = Label(final, new Vector2(0, 245), new Vector2(900, 100), 48, TextAnchor.MiddleCenter);
+        CrystalText.Apply(liveTitle);
+        CrystalText.Apply(finalTitle, display: true);
         finalScores = Label(final, new Vector2(0, 10), new Vector2(700, 350), 38, TextAnchor.MiddleCenter);
         CreateButton(final, "Return to Menu", new Vector2(0, -252), new Vector2(370, 64))
             .onClick.AddListener(sceneLoader.ReturnToMenu);
@@ -162,6 +165,7 @@ public sealed class SimulationMatchUI : MonoBehaviour
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = rect.GetComponent<Image>();
         Label(rect, Vector2.zero, size, 25, TextAnchor.MiddleCenter).text = title;
+        MenuTheme.StyleButton(button);
         return button;
     }
 }

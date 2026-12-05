@@ -10,11 +10,25 @@ public static class MatchRules
     public static int TeamForSlot(MatchGameMode mode, int teamSize, int slot) =>
         mode == MatchGameMode.TeamFight ? slot / teamSize + 1 : NoTeam;
 
-    public static int LastCharacterForTeam(int team) =>
-        (int)(team == 2 ? PlayerVisual.Character.Mamba : PlayerVisual.Character.Snake);
-
     public static bool CharacterAllowed(int character, int team) =>
-        character >= (int)PlayerVisual.Character.Eagle && character <= LastCharacterForTeam(team);
+        character == (int)PlayerVisual.Character.Beetle ||
+        (character >= (int)PlayerVisual.Character.Eagle &&
+         character <= (int)(team == 2 ? PlayerVisual.Character.Mamba : PlayerVisual.Character.Snake));
+
+    internal static int NextCharacter(int current, int team)
+    {
+        for (int i = current + 1; i <= (int)PlayerVisual.Character.Beetle; i++)
+            if (CharacterAllowed(i, team)) return i;
+        return Human;
+    }
+
+    internal static int RandomCharacter(int team)
+    {
+        // Dark variants are ordered between the original four fighters and Beetle.
+        int countBeforeBeetle = (int)(team == 2 ? PlayerVisual.Character.Mamba : PlayerVisual.Character.Snake);
+        int choice = UnityEngine.Random.Range(1, countBeforeBeetle + 2);
+        return choice > countBeforeBeetle ? (int)PlayerVisual.Character.Beetle : choice;
+    }
 
     public static bool ValidRoster(MatchGameMode mode, int teamSize, int[] slots, bool simulation)
     {

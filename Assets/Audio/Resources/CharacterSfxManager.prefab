@@ -1,0 +1,248 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &1339473918439046106
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 8151001785885455748}
+  - component: {fileID: 2258541154167890029}
+  m_Layer: 0
+  m_Name: CharacterSfxManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &8151001785885455748
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1339473918439046106}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &2258541154167890029
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1339473918439046106}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 270382cf157e44fb6921b1f6dc679ebe, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::CharacterSfxManager
+  eagle:
+    attack:
+      clip: {fileID: 8300000, guid: 5a390edd69524d2d9423389c472f1685, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 6
+      bitCrush: 0
+    jump:
+      clip: {fileID: 8300000, guid: dc59363e8ac844a6a554e6625d0fc5bb, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    hit:
+      clip: {fileID: 8300000, guid: 16cf3a93b53a74acbbd1eca0bcd7025c, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    land:
+      clip: {fileID: 8300000, guid: d102f2fbdb164109b84beca499c902af, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    beastActivation:
+      clip: {fileID: 8300000, guid: c88ff959edce4fb7b59b9edb7b102e89, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    beastAttack:
+      clip: {fileID: 8300000, guid: a12b2108015341cd8c9968ce41569f5a, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    otherEffects: []
+  bear:
+    attack:
+      clip: {fileID: 8300000, guid: 508686cc6b4c45ba9d0380d4e8be44a5, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    jump:
+      clip: {fileID: 8300000, guid: 604f25afe0b44188a147f235d3738ad6, type: 3}
+      volume: 1
+      pitch: 0.25
+      gain: 1
+      bitCrush: 0.12
+      startSeconds: 0.06666667
+    hit:
+      clip: {fileID: 8300000, guid: 16cf3a93b53a74acbbd1eca0bcd7025c, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    land:
+      clip: {fileID: 8300000, guid: b9831e2a5f614912b742ff3d363619a0, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    beastActivation:
+      clip: {fileID: 8300000, guid: 5cecdb7dd02d4745821dd2d106df1010, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    beastAttack:
+      clip: {fileID: 8300000, guid: 198690d7e0b944cbbf0020d4732a4f7d, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    otherEffects: []
+  cougar:
+    attack:
+      clip: {fileID: 8300000, guid: 1a62f7000c62401dbf2fad2a1196f20e, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    jump:
+      clip: {fileID: 8300000, guid: f0e42ec20df7a4e69abdbed7281491ab, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1.72
+      bitCrush: 0
+    hit:
+      clip: {fileID: 8300000, guid: 95cc502d215040e1beeac7a0c32e6a47, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    land:
+      clip: {fileID: 8300000, guid: 07ff5f46464ed4f8aa3e1496d112c9d2, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 0.9
+      bitCrush: 0
+    beastActivation:
+      clip: {fileID: 8300000, guid: e8b8889c929a4183905752d03ca41bfd, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    beastAttack:
+      clip: {fileID: 8300000, guid: 347f0e945138432e91c93045f0496905, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+      startSeconds: 7.2
+    otherEffects: []
+  snake:
+    attack:
+      clip: {fileID: 8300000, guid: 4f416d47adbd493893f07df3063f991a, type: 3}
+      volume: 1
+      pitch: 1.25
+      gain: 4
+      bitCrush: 0
+    jump:
+      clip: {fileID: 8300000, guid: 60fa8bb0d7c3e45b5a2e2c315c08c0ed, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 2.57
+      bitCrush: 0
+    hit:
+      clip: {fileID: 8300000, guid: bfb79ce752084f04b7db6e500385e9c9, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    land:
+      clip: {fileID: 8300000, guid: b59292b6c506f4fb4aeacebf354d22cf, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 0.9
+      bitCrush: 0
+    beastActivation:
+      clip: {fileID: 8300000, guid: 9059d5b6cb5d43a59b75e91d768e57ab, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1
+      bitCrush: 0
+    beastAttack:
+      clip: {fileID: 8300000, guid: 695e3c6bc22d4380a2c07e9005200498, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 4
+      bitCrush: 0
+    otherEffects: []
+  beetle:
+    attack:
+      clip: {fileID: 8300000, guid: 927cf3a0ff38c4ec09ce09aab9b0d1b9, type: 3}
+      volume: 1
+      pitch: 0.65
+      gain: 1
+      bitCrush: 0.136
+      startSeconds: 0
+    jump:
+      clip: {fileID: 8300000, guid: 09a69a48fe5b4390b84ad882df43c9ea, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1.35
+      bitCrush: 0
+      startSeconds: 0
+    hit:
+      clip: {fileID: 8300000, guid: 38f47fff00b2b48d2b25e18462767abf, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 3
+      bitCrush: 0
+      startSeconds: 0
+    land:
+      clip: {fileID: 8300000, guid: 71be141b1b2c4d859119d8ae8e246ee8, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 0.9
+      bitCrush: 0
+      startSeconds: 0
+    beastActivation:
+      clip: {fileID: 8300000, guid: 8a4c07b48d5f4f8998fc92aeec457245, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 3
+      bitCrush: 0
+      startSeconds: 0
+    beastAttack:
+      clip: {fileID: 8300000, guid: 4c6c7061550f42258d53ec819e5c271d, type: 3}
+      volume: 1
+      pitch: 1
+      gain: 1.3
+      bitCrush: 0
+      startSeconds: 0
+    otherEffects: []
+  masterVolume: 1
+  stereoWidth: 1
+  heightPitchVariation: 0.06
+  viewCamera: {fileID: 0}

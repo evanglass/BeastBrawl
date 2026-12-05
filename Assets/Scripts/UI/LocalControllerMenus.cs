@@ -47,7 +47,10 @@ public sealed class LocalControllerMenus : MonoBehaviour
             return;
         }
 
-        if (BackPressed() && TryGoBack()) return;
+        MenuCredits.ScrollCredits(input.move?.action?.ReadValue<Vector2>().y ?? 0f);
+        bool editing = events.currentSelectedGameObject != null &&
+            events.currentSelectedGameObject.TryGetComponent<InputField>(out var field) && field.isFocused;
+        if ((BackPressed() || (!editing && Keyboard.current?.escapeKey.wasPressedThisFrame == true)) && TryGoBack()) return;
 
         if (!ControllerUsed()) return;
         var selected = events.currentSelectedGameObject;
@@ -56,12 +59,13 @@ public sealed class LocalControllerMenus : MonoBehaviour
             var selectable = selected.GetComponent<Selectable>();
             if (selectable != null && selectable.IsInteractable())
             {
+                selected.GetComponent<MenuControlHighlight>()?.RestoreControllerFocus();
                 if (JoystickSubmitPressed()) ExecuteEvents.Execute(selected, new BaseEventData(events), ExecuteEvents.submitHandler);
                 return;
             }
         }
 
-        // Don't capture controller input for gameplay just because Settings exists.
+        // Don't capture controller input for gameplay just because Options exists.
         bool inMenu = SceneManager.GetSceneByName("MainMenu").isLoaded;
         var match = FindFirstObjectByType<MatchManager>();
         bool ready = match != null && match.IsSpawned &&
@@ -80,7 +84,7 @@ public sealed class LocalControllerMenus : MonoBehaviour
             string name = item.name;
             if (name == "Ready Button" || name == "Join Online Button" || name == "Online Game Button" || name == "Return To Menu Button")
             { fallback = item; break; }
-            if (fallback == null && name != "Settings button") fallback = item;
+            if (fallback == null && name != "Options button") fallback = item;
         }
         if (fallback != null) events.SetSelectedGameObject(fallback.gameObject);
     }
@@ -98,8 +102,11 @@ public sealed class LocalControllerMenus : MonoBehaviour
     {
         var settings = FindFirstObjectByType<LocalAudioSettingsUI>();
         if (settings != null && settings.IsOpen) { settings.Close(); return true; }
+        if (FindFirstObjectByType<LocalCustomGameUI>()?.TryBack() == true) return true;
+        if (FindFirstObjectByType<LobbyUI>()?.TryBack() == true) return true;
         if (!SceneManager.GetSceneByName("MainMenu").isLoaded) return false;
-        foreach (string name in new[] { "Close Controls Button", "Close Credits Button", "Close Attributions Button", "Join Back Button", "Back Button" })
+        if (MenuBackAction.TryGoBack()) return true;
+        foreach (string name in new[] { "Join Back Button", "Back Button" })
         {
             foreach (var button in FindObjectsByType<Button>(FindObjectsSortMode.None))
             {

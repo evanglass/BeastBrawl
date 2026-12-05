@@ -33,7 +33,7 @@ MonoBehaviour:
   - m_enabled: 1
     m_path: Assets/Scenes/Arena_02.unity
   - m_enabled: 1
-    m_path: Assets/MusicSystem/Scenes/Music_Test.unity
+    m_path: Assets/Audio/Music/Scenes/Music_Test.unity
   - m_enabled: 1
     m_path: Assets/Scenes/Character_Test.unity
   - m_enabled: 1
