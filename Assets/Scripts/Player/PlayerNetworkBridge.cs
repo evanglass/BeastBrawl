@@ -65,7 +65,27 @@ public class PlayerNetworkBridge : NetworkBehaviour
     public bool IsBeast => isBeast.Value;
     public float SnakeBiteDelay => snakeBiteDelay.Value;
     public bool GameplayAllowed => matchManager == null ||
-        (matchManager.IsSpawned && matchManager.CurrentPhase == MatchManager.MatchPhase.Fighting);
+        (matchManager.IsSpawned && !matchManager.IsPaused && matchManager.CurrentPhase == MatchManager.MatchPhase.Fighting);
+
+    internal void PairLocalController(InputDevice device)
+    {
+        var input = GetComponent<PlayerInput>();
+        input.neverAutoSwitchControlSchemes = true;
+        input.enabled = device != null;
+
+        if (device != null)
+            input.SwitchCurrentControlScheme(device is Gamepad ? "Gamepad" : "Joystick", device);
+
+        ClearBufferedInput();
+    }
+
+    internal void ClearBufferedInput()
+    {
+        MoveHorizontal = 0f;
+        Jump = false;
+        Punch = false;
+        Beast = false;
+    }
 
     private void Awake()
     {

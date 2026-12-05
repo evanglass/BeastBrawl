@@ -9,6 +9,7 @@ using UnityEngine.UI;
 public sealed class MenuPresentation : MonoBehaviour
 {
     private static bool introPlayed;
+    internal static bool IsIntroActive { get; private set; }
     private static Sprite background, title, comic, card;
     private bool skipRequested;
 
@@ -16,12 +17,17 @@ public sealed class MenuPresentation : MonoBehaviour
     {
         if (Keyboard.current != null && Keyboard.current.spaceKey.wasPressedThisFrame)
             skipRequested = true;
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+        if (LocalGameSession.ConfirmControl(LocalGameSession.MenuController)?.wasPressedThisFrame == true)
+            skipRequested = true;
+#endif
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetSession()
     {
         introPlayed = false;
+        IsIntroActive = false;
     }
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
@@ -95,6 +101,7 @@ public sealed class MenuPresentation : MonoBehaviour
         }
         if (scene.name != "MainMenu" || introPlayed || title == null || comic == null || background == null) return;
         introPlayed = true;
+        IsIntroActive = true;
         GameObject presentation = new GameObject("Local intro presentation", typeof(RectTransform));
         SceneManager.MoveGameObjectToScene(presentation, scene);
         presentation.AddComponent<MenuPresentation>().StartCoroutine("PlayIntro");
@@ -109,6 +116,10 @@ public sealed class MenuPresentation : MonoBehaviour
         Text originalLabel = online.GetComponentInChildren<Text>(true);
         if (originalLabel == null) return;
 
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+        CreateLocalGameButton(main, online);
+#endif
+
         Image panel = CreateImage("Controls Panel", main, null);
         Stretch(panel.rectTransform);
         panel.color = new Color(.035f, .055f, .075f, .97f);
@@ -121,8 +132,11 @@ public sealed class MenuPresentation : MonoBehaviour
         heading.rectTransform.sizeDelta = new Vector2(1000, 100);
 
         Text instructions = CreateControlsText("Controls instructions", panel.transform, originalLabel.font, 30);
-        instructions.text = "• 4 Person Online Brawler\n\n" +
-            "• Find 3 other friends or simply queue \"Online Play\"  for matchmaking\n\n" +
+        instructions.text = "• 4 Player Brawler\n\n" +
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+            "• Choose \"Local Game\" for four controllers on one device\n\n" +
+#endif
+            "• Choose \"Online Game\" for matchmaking\n\n" +
             "• Collect 3 crystal shards to win and release the beast within\n\n" +
             "• When your beast meter is full press \"T\" to release your beast\n\n" +
             "• If you are knocked unconscious, try spamming \"clicks\" to get up\n\n" +
@@ -157,6 +171,23 @@ public sealed class MenuPresentation : MonoBehaviour
             attributionFile != null ? attributionFile.text : "Sound attribution information is unavailable.", true);
         panel.transform.SetAsLastSibling();
     }
+
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+    private static void CreateLocalGameButton(Transform main, Transform online)
+    {
+        var local = Instantiate(online.gameObject, main, false);
+        local.name = "Local Game Button";
+        var onlineRect = (RectTransform)online;
+        Vector2 row = onlineRect.anchoredPosition;
+        float offset = onlineRect.sizeDelta.x / 2f + 16f;
+        onlineRect.anchoredPosition = row + Vector2.left * offset;
+        local.GetComponent<RectTransform>().anchoredPosition = row + Vector2.right * offset;
+        local.GetComponentInChildren<Text>(true).text = "Local Game";
+        Button button = local.GetComponent<Button>();
+        button.onClick = new Button.ButtonClickedEvent();
+        LocalGameSession.RegisterMenu(main.gameObject, button);
+    }
+#endif
 
     private static void CreateInfoMenu(Transform main, Transform template, Font font, string name,
         float buttonY, string content, bool scrollable)
@@ -281,7 +312,11 @@ public sealed class MenuPresentation : MonoBehaviour
         Text menuLabel = onlineButton != null ? onlineButton.GetComponentInChildren<Text>(true) : null;
         Font menuFont = menuLabel != null ? menuLabel.font : Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
         Text hint = CreateControlsText("Skip prompt", hintBackground.transform, menuFont, 25);
+#if UNITY_STANDALONE_WIN || UNITY_EDITOR
+        hint.text = "PRESS SPACE OR CONFIRM TO SKIP";
+#else
         hint.text = "PRESS SPACE TO SKIP";
+#endif
         Stretch(hint.rectTransform);
         // Pixel rectangles are measured from the top left of the 512 x 640 source page.
         Rect[] panels = { new Rect(18, 17, 185, 142), new Rect(208, 17, 286, 142),
@@ -316,6 +351,8 @@ public sealed class MenuPresentation : MonoBehaviour
         }
         Destroy(gameObject);
     }
+
+    private void OnDestroy() => IsIntroActive = false;
 
     private static Vector3 PanelView(Rect panel, Vector2 screen)
     {

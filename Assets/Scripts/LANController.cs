@@ -36,6 +36,8 @@ public class LANController : MonoBehaviour
     private NetworkManager nm;
     private Coroutine searchRoutine;
 
+    public bool IsLocalGame { get; private set; }
+
     public string PlayerName { get; private set; } = "";
 
     public bool SetPlayerName(string playerName)
@@ -120,6 +122,15 @@ public class LANController : MonoBehaviour
 
     private void ApproveConnection(NetworkManager.ConnectionApprovalRequest request, NetworkManager.ConnectionApprovalResponse response)
     {
+        if (IsLocalGame)
+        {
+            response.Approved = request.ClientNetworkId == NetworkManager.ServerClientId;
+            response.CreatePlayerObject = false;
+            response.Pending = false;
+            response.Reason = response.Approved ? "" : "This is a local game.";
+            return;
+        }
+
         MatchManager match = FindFirstObjectByType<MatchManager>();
         bool acceptsPlayers = match == null || !match.IsSpawned ||
             match.CurrentPhase == MatchManager.MatchPhase.Lobby ||
@@ -132,6 +143,36 @@ public class LANController : MonoBehaviour
 
         if (!response.Approved)
             response.Reason = acceptsPlayers ? "This game is full." : "This game has already started.";
+    }
+
+    public bool StartLocalGame()
+    {
+        ConfigureNetworking();
+        if (nm == null || nm.IsListening || !nm.TryGetComponent(out UnityTransport transport))
+            return false;
+
+        CancelFindGames();
+        UnityTransport.ConnectionAddressData previousAddress = transport.ConnectionData;
+        bool previousWebSockets = transport.UseWebSockets;
+        bool previousEncryption = transport.UseEncryption;
+
+        IsLocalGame = true;
+        transport.UseWebSockets = false;
+        transport.UseEncryption = false;
+        transport.SetConnectionData(true, "127.0.0.1", 0, "127.0.0.1");
+        if (nm.StartHost())
+            return true;
+
+        transport.ConnectionData = previousAddress;
+        transport.UseWebSockets = previousWebSockets;
+        transport.UseEncryption = previousEncryption;
+        IsLocalGame = false;
+        return false;
+    }
+
+    public void EndLocalGame()
+    {
+        IsLocalGame = false;
     }
 
     public void HostGame()

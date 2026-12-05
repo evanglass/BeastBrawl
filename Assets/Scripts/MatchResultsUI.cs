@@ -52,7 +52,7 @@ public class MatchResultsUI : MonoBehaviour
 
     private void OnClientDisconnected(ulong clientId)
     {
-        if (!leaving && wasConnected && networkManager != null && clientId == networkManager.LocalClientId)
+        if (!leaving && !sceneLoader.IsReturningToMenu && wasConnected && networkManager != null && clientId == networkManager.LocalClientId)
             disconnected = true;
     }
 
@@ -67,6 +67,14 @@ public class MatchResultsUI : MonoBehaviour
 
     private void Update()
     {
+        if (sceneLoader.IsReturningToMenu)
+        {
+            disconnected = false;
+            wasConnected = false;
+            panel.SetActive(false);
+            return;
+        }
+
         if (leaving)
         {
             if (networkManager != null && networkManager.IsListening)
@@ -130,7 +138,7 @@ public class MatchResultsUI : MonoBehaviour
         {
             RoundManager round = matchManager.GetComponent<RoundManager>();
             title.text = round.WinnerId == -1 ? "DRAW" : "ROUND COMPLETE";
-            double remaining = matchManager.PhaseDeadline - networkManager.ServerTime.Time;
+            double remaining = matchManager.PhaseDeadline - matchManager.MatchTime;
             status.text = $"NEXT ROUND IN  {Mathf.CeilToInt((float)Math.Max(0d, remaining))}";
             return;
         }

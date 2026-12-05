@@ -53,8 +53,7 @@ public class SharedArenaCamera : MonoBehaviour
         var fighters = FindObjectsByType<PlayerNetworkBridge>(FindObjectsSortMode.None);
         var match = FindFirstObjectByType<MatchManager>();
         if (match != null && match.IsSpawned && match.CurrentPhase == MatchManager.MatchPhase.Overview &&
-            Unity.Netcode.NetworkManager.Singleton != null &&
-            Unity.Netcode.NetworkManager.Singleton.ServerTime.Time < match.PhaseDeadline) return;
+            match.MatchTime < match.PhaseDeadline) return;
         Vector2 center = Vector2.zero;
         int count = 0;
         foreach (var fighter in fighters)

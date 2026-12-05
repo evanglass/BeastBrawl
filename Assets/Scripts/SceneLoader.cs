@@ -14,6 +14,7 @@ public class SceneLoader : MonoBehaviour
     private List<string> arenaScenes;
 
     private int currentArenaIndex = -1;
+    public bool IsReturningToMenu { get; private set; }
     private NetworkSceneManager pendingSceneManager;
     private string pendingArena;
     private string pendingUnload;
@@ -149,13 +150,23 @@ public class SceneLoader : MonoBehaviour
 
     public void ReturnToMenu()
     {
-        StartCoroutine(ReturnToMenuRoutine());
+        if (!IsReturningToMenu)
+            StartCoroutine(ReturnToMenuRoutine());
     }
 
     private IEnumerator ReturnToMenuRoutine()
     {
-        StopWaitingForArena();
+        IsReturningToMenu = true;
         NetworkManager networkManager = NetworkManager.Singleton;
+        LANController lan = FindFirstObjectByType<LANController>();
+        if (lan != null && lan.IsLocalGame)
+        {
+            // Let Unity finish an already queued additive load before cleaning up its scenes.
+            while (pendingSceneManager != null && networkManager != null && networkManager.IsListening)
+                yield return null;
+        }
+
+        StopWaitingForArena();
         if (networkManager != null && networkManager.IsListening)
             networkManager.Shutdown();
 
@@ -170,7 +181,9 @@ public class SceneLoader : MonoBehaviour
         }
 
         currentArenaIndex = -1;
+        LocalGameSession.End();
         LoadMenu();
+        IsReturningToMenu = false;
     }
 
     private void OnArenaLoadCompleted(string sceneName, LoadSceneMode loadMode, List<ulong> clientsCompleted, List<ulong> clientsTimedOut)

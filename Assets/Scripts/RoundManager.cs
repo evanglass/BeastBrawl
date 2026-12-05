@@ -25,7 +25,15 @@ public class RoundManager : NetworkBehaviour
     );
 
     public int WinnerId => winnerId.Value;
-    public ulong? RoundWinnerClientId { get; private set; }
+    public ulong? RoundWinnerPlayerId { get; private set; }
+    private MatchManager matchManager;
+    public double MatchTime => matchManager != null ? matchManager.MatchTime : NetworkManager.ServerTime.Time;
+    private int RequiredFighters => matchManager != null && matchManager.IsLocalGame ? MatchManager.PlayersPerMatch : playersPerRound;
+
+    private void Awake()
+    {
+        matchManager = GetComponent<MatchManager>();
+    }
 
     public void ResetRound()
     {
@@ -36,7 +44,7 @@ public class RoundManager : NetworkBehaviour
         roundPrepared = false;
         fightStartTime.Value = 0;
         winnerId.Value = -2;
-        RoundWinnerClientId = null;
+        RoundWinnerPlayerId = null;
         CurrentState = RoundState.WaitingForPlayers;
     }
 
@@ -89,9 +97,9 @@ public class RoundManager : NetworkBehaviour
         eagleLeftCorner = eagleCorners.FirstOrDefault(c => c.LeftCorner)?.transform;
         eagleRightCorner = eagleCorners.FirstOrDefault(c => !c.LeftCorner)?.transform;
 
-        if (spawnPositions.Count < playersPerRound)
+        if (spawnPositions.Count < RequiredFighters)
         {
-            Debug.LogError($"Arena {arena.name} has {spawnPositions.Count} spawn points; {playersPerRound} are required.");
+            Debug.LogError($"Arena {arena.name} has {spawnPositions.Count} spawn points; {RequiredFighters} are required.");
             return false;
         }
 
@@ -110,7 +118,7 @@ public class RoundManager : NetworkBehaviour
 
     private void Update()
     {
-        if (!IsSpawned || !IsServer)
+        if (!IsSpawned || !IsServer || (matchManager != null && matchManager.IsPaused))
             return;
 
         switch (CurrentState)
@@ -137,44 +145,42 @@ public class RoundManager : NetworkBehaviour
     {
         RemoveDisconnectedPlayers();
 
-        foreach (var client in NetworkManager.Singleton.ConnectedClientsList)
+        if (matchManager != null && matchManager.IsLocalGame)
         {
-            NetworkObject playerObject = client.PlayerObject;
-
-            if (playerObject == null)
-                continue;
-
-            if (playerObject == null || !playerObject.IsSpawned)
-                continue;
-
-            PlayerState playerState = playerObject.GetComponent<PlayerState>();
-
-            if (playerState != null && !players.Contains(playerObject))
-            {
-                players.Add(playerObject);
-            }
-
+            players.Clear();
+            foreach (NetworkObject fighter in matchManager.LocalFighters)
+                AddFighter(fighter);
+        }
+        else
+        {
+            foreach (var client in NetworkManager.ConnectedClientsList)
+                AddFighter(client.PlayerObject);
         }
 
-        var matchManager = GetComponent<MatchManager>();
         if (matchManager != null && matchManager.CurrentPhase != MatchManager.MatchPhase.RoundCountdown)
             return;
 
-        if (matchManager != null && players.Any(player => matchManager.GetCharacter(player.OwnerClientId) == PlayerVisual.Character.None))
+        if (matchManager != null && players.Any(player => matchManager.GetCharacter(matchManager.GetFighterId(player)) == PlayerVisual.Character.None))
             return;
 
-        if (arenaReady && players.Count >= playersPerRound && players.Count <= spawnPositions.Count)
+        if (arenaReady && players.Count >= RequiredFighters && players.Count <= spawnPositions.Count)
         {
             roundPrepared = false;
-            fightStartTime.Value = NetworkManager.ServerTime.Time + Mathf.Max(1f, roundIntroSeconds);
+            fightStartTime.Value = MatchTime + Mathf.Max(1f, roundIntroSeconds);
             CurrentState = RoundState.RoundStarting;
         }
+    }
+
+    private void AddFighter(NetworkObject fighter)
+    {
+        if (fighter != null && fighter.IsSpawned && fighter.TryGetComponent<PlayerState>(out _) && !players.Contains(fighter))
+            players.Add(fighter);
     }
 
     private void StartRound()
     {
         RemoveDisconnectedPlayers();
-        if (!arenaReady || players.Count < playersPerRound || spawnPositions.Count < players.Count || spawnPositions.Any(position => position == null))
+        if (!arenaReady || players.Count < RequiredFighters || spawnPositions.Count < players.Count || spawnPositions.Any(position => position == null))
         {
             roundPrepared = false;
             fightStartTime.Value = 0;
@@ -184,8 +190,7 @@ public class RoundManager : NetworkBehaviour
 
         if (!roundPrepared)
         {
-            var matchManager = GetComponent<MatchManager>();
-            if (matchManager != null && players.Any(player => matchManager.GetCharacter(player.OwnerClientId) == PlayerVisual.Character.None))
+            if (matchManager != null && players.Any(player => matchManager.GetCharacter(matchManager.GetFighterId(player)) == PlayerVisual.Character.None))
             {
                 fightStartTime.Value = 0;
                 CurrentState = RoundState.WaitingForPlayers;
@@ -200,7 +205,7 @@ public class RoundManager : NetworkBehaviour
                 var playerObject = players[i];
                 var visual = playerObject.GetComponent<PlayerVisual>();
                 if (visual != null)
-                    visual.AssignCharacter(matchManager != null ? (int)matchManager.GetCharacter(playerObject.OwnerClientId) : characters[i % characters.Length] + 1);
+                    visual.AssignCharacter(matchManager != null ? (int)matchManager.GetCharacter(matchManager.GetFighterId(playerObject)) : characters[i % characters.Length] + 1);
 
                 var spawnPosition = spawnPositions[randomIndices[i % spawnPositions.Count]];
 
@@ -227,7 +232,7 @@ public class RoundManager : NetworkBehaviour
             }
             roundPrepared = true;
         }
-        if (NetworkManager.ServerTime.Time < fightStartTime.Value) return;
+        if (MatchTime < fightStartTime.Value) return;
         CurrentState = RoundState.RoundInProgress;
     }
 
@@ -247,17 +252,13 @@ public class RoundManager : NetworkBehaviour
     {
         NetworkObject winner = players.FirstOrDefault(p => p != null && !p.GetComponent<PlayerState>().Eliminated);
 
-        if (winner != null)
-        {
-            Debug.Log($"Player {winner.OwnerClientId} wins the round!");
-        }
-        else
-        {
-            Debug.Log("No winner this round.");
-        }
+        RoundWinnerPlayerId = winner == null ? null :
+            matchManager != null ? matchManager.GetFighterId(winner) : winner.OwnerClientId;
+        winnerId.Value = RoundWinnerPlayerId.HasValue ? (int)RoundWinnerPlayerId.Value : -1;
 
-        RoundWinnerClientId = winner != null ? winner.OwnerClientId : null;
-        winnerId.Value = winner != null ? (int)winner.OwnerClientId : -1;
+        Debug.Log(RoundWinnerPlayerId.HasValue
+            ? $"{winner.name} wins the round (player ID {RoundWinnerPlayerId.Value})."
+            : "No winner this round.");
 
         CurrentState = RoundState.RoundFinished;
     }

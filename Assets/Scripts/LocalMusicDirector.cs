@@ -189,7 +189,7 @@ public sealed class LocalMusicDirector : MonoBehaviour
             round.FightStartTime > 0 && round.FightStartTime != introFightTime)
         {
             introFightTime = round.FightStartTime;
-            double remaining = round.FightStartTime - round.NetworkManager.ServerTime.Time;
+            double remaining = round.FightStartTime - round.MatchTime;
             // If a scene arrives late, shorten the fade so it finishes before
             // recovered battle audio starts rather than overlapping both songs.
             FadeMenuMusicOut(Mathf.Min(menuFadeSeconds, Mathf.Max(.05f, (float)remaining - .1f)));
