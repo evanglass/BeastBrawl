@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
+using System.Text.Json;
 
 var options = MatchmakerOptions.FromEnvironment();
 var builder = WebApplication.CreateBuilder(args);
@@ -14,7 +15,34 @@ app.UseWebSockets();
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
 
-app.Map("/", async context =>
+app.MapGet("/custom/lobbies", (HttpContext context) =>
+{
+    context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+    context.Response.Headers["Cache-Control"] = "no-store";
+    return Results.Ok(new { lobbies = rooms.ListCustomLobbies() });
+});
+app.MapGet("/", context =>
+    RelayParty(context, 3, rooms.TryReserve, StatusCodes.Status503ServiceUnavailable));
+app.MapGet("/custom/host", context =>
+    RelayParty(context, 4, rooms.TryHostCustom, StatusCodes.Status503ServiceUnavailable));
+app.MapGet("/custom/join/{id:guid}", (HttpContext context, Guid id) =>
+    RelayParty(context, 4, size => rooms.TryJoinCustom(id, size), StatusCodes.Status404NotFound));
+
+await app.RunAsync();
+
+Task RelayParty(HttpContext context, int maximum, Func<int, RoomLease?> reserve, int unavailableStatus)
+{
+    int size = 1;
+    if (context.Request.Query.TryGetValue("party", out var values) &&
+        (values.Count != 1 || !int.TryParse(values[0], out size) || size < 1 || size > maximum))
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        return Task.CompletedTask;
+    }
+    return RelayRoom(context, () => reserve(size), unavailableStatus);
+}
+
+async Task RelayRoom(HttpContext context, Func<RoomLease?> reserve, int unavailableStatus)
 {
     if (!context.WebSockets.IsWebSocketRequest)
     {
@@ -25,7 +53,7 @@ app.Map("/", async context =>
     RoomLease? lease;
     try
     {
-        lease = rooms.TryReserve();
+        lease = reserve();
     }
     catch (Exception exception)
     {
@@ -36,7 +64,7 @@ app.Map("/", async context =>
 
     if (lease == null)
     {
-        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        context.Response.StatusCode = unavailableStatus;
         return;
     }
 
@@ -57,9 +85,7 @@ app.Map("/", async context =>
             app.Logger.LogWarning("Room {Room} connection ended: {Message}", lease.Room.Port, exception.Message);
         }
     }
-});
-
-await app.RunAsync();
+}
 
 static async Task<ClientWebSocket> ConnectToRoom(Room room, TimeSpan timeout, CancellationToken cancellationToken)
 {
@@ -177,13 +203,18 @@ sealed class MatchmakerOptions
     }
 }
 
+sealed record CustomListing(string host, int mode, int teamSize, int occupied, int capacity, int availableHumans,
+    int humanCapacity);
+
 sealed class Room
 {
     public required int Port { get; init; }
     public required Process Process { get; init; }
-    public int Connections { get; set; }
-    public bool Sealed { get; set; }
+    public int ReservedFighters { get; set; }
     public bool JoiningClosed;
+    public Guid Id { get; } = Guid.NewGuid();
+    public bool Custom { get; init; }
+    public CustomListing? Listing;
 }
 
 sealed class RoomLease : IDisposable
@@ -191,11 +222,13 @@ sealed class RoomLease : IDisposable
     private readonly RoomManager manager;
     private bool released;
     public Room Room { get; }
+    private readonly int size;
 
-    public RoomLease(RoomManager manager, Room room)
+    public RoomLease(RoomManager manager, Room room, int size)
     {
         this.manager = manager;
         Room = room;
+        this.size = size;
     }
 
     public void Dispose()
@@ -203,7 +236,7 @@ sealed class RoomLease : IDisposable
         if (released)
             return;
         released = true;
-        manager.Release(Room);
+        manager.Release(Room, size);
     }
 }
 
@@ -222,76 +255,128 @@ sealed class RoomManager
         this.logger = logger;
     }
 
-    public RoomLease? TryReserve()
+    public RoomLease? TryReserve(int size)
     {
         lock (gate)
         {
             if (stopping)
                 return null;
 
-            Room? room = rooms.Find(item => !item.Sealed && !Volatile.Read(ref item.JoiningClosed) && !item.Process.HasExited);
-            if (room == null)
-            {
-                if (rooms.Count >= options.MaxRooms)
-                    return null;
-
-                int? port = FindAvailablePort();
-                if (!port.HasValue)
-                    return null;
-
-                var start = new ProcessStartInfo(options.ServerExecutable)
-                {
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    WorkingDirectory = Path.GetDirectoryName(options.ServerExecutable)!
-                };
-                start.ArgumentList.Add("-batchmode");
-                start.ArgumentList.Add("-nographics");
-                start.ArgumentList.Add("-logFile");
-                start.ArgumentList.Add("-");
-                start.ArgumentList.Add("-port");
-                start.ArgumentList.Add(port.Value.ToString());
-                Process process = Process.Start(start) ?? throw new InvalidOperationException("Could not launch game server.");
-                room = new Room { Port = port.Value, Process = process };
-                Room startedRoom = room;
-                process.OutputDataReceived += (_, message) =>
-                {
-                    if (message.Data == null)
-                        return;
-                    if (message.Data.Contains("FERAL_MATCHMAKER_ROOM_CLOSED", StringComparison.Ordinal))
-                        Volatile.Write(ref startedRoom.JoiningClosed, true);
-                    else
-                        logger.LogDebug("Room {Port}: {Message}", startedRoom.Port, message.Data);
-                };
-                process.ErrorDataReceived += (_, message) =>
-                {
-                    if (message.Data != null)
-                        logger.LogWarning("Room {Port}: {Message}", startedRoom.Port, message.Data);
-                };
-                process.BeginOutputReadLine();
-                process.BeginErrorReadLine();
-                rooms.Add(room);
-                logger.LogInformation("Started room on port {Port}, process {ProcessId}.", room.Port, process.Id);
-            }
-
-            room.Connections++;
-            if (room.Connections == PlayersPerRoom)
-                room.Sealed = true;
-            return new RoomLease(this, room);
+            Room? room = rooms.Find(item => !item.Custom && item.ReservedFighters + size <= PlayersPerRoom &&
+                !Volatile.Read(ref item.JoiningClosed) && !item.Process.HasExited);
+            room ??= StartRoom(custom: false);
+            if (room == null) return null;
+            room.ReservedFighters += size;
+            return new RoomLease(this, room, size);
         }
     }
 
-    public void Release(Room room)
+    public RoomLease? TryHostCustom(int size)
+    {
+        lock (gate)
+        {
+            if (stopping) return null;
+            var room = StartRoom(custom: true);
+            if (room == null) return null;
+            room.ReservedFighters = size;
+            return new RoomLease(this, room, size);
+        }
+    }
+
+    public RoomLease? TryJoinCustom(Guid id, int size)
+    {
+        lock (gate)
+        {
+            if (stopping) return null;
+            var room = rooms.Find(entry => entry.Custom && entry.Id == id);
+            if (room == null || AvailableFighters(room, out _) < size) return null;
+            room.ReservedFighters += size;
+            return new RoomLease(this, room, size);
+        }
+    }
+
+    public object[] ListCustomLobbies()
+    {
+        lock (gate)
+        {
+            var listings = new List<object>();
+            foreach (var room in rooms)
+            {
+                if (!room.Custom) continue;
+                int available = AvailableFighters(room, out var listing);
+                if (available == 0) continue;
+                listings.Add(new
+                {
+                    id = room.Id, listing.host, listing.mode, listing.teamSize, listing.occupied,
+                    listing.capacity, availableHumans = available
+                });
+            }
+            return listings.ToArray();
+        }
+    }
+
+    private static int AvailableFighters(Room room, out CustomListing listing)
+    {
+        listing = Volatile.Read(ref room.Listing)!;
+        if (Volatile.Read(ref room.JoiningClosed) || room.Process.HasExited || listing is null) return 0;
+        return Math.Max(0, Math.Min(listing.availableHumans, listing.humanCapacity - room.ReservedFighters));
+    }
+
+    private Room? StartRoom(bool custom)
+    {
+        if (rooms.Count >= options.MaxRooms || FindAvailablePort() is not int port) return null;
+
+        var start = new ProcessStartInfo(options.ServerExecutable)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = Path.GetDirectoryName(options.ServerExecutable)!
+        };
+        foreach (var arg in new[] { "-batchmode", "-nographics", "-logFile", "-", "-port", port.ToString() })
+            start.ArgumentList.Add(arg);
+        if (custom) start.ArgumentList.Add("-custom-games");
+        Process process = Process.Start(start) ?? throw new InvalidOperationException("Could not launch game server.");
+        var room = new Room { Port = port, Process = process, Custom = custom };
+        process.OutputDataReceived += (_, message) =>
+        {
+            if (message.Data == null) return;
+            if (message.Data.Contains("FERAL_MATCHMAKER_ROOM_CLOSED", StringComparison.Ordinal))
+                Volatile.Write(ref room.JoiningClosed, true);
+            else if (custom && message.Data.StartsWith("FERAL_CUSTOM_LOBBY ", StringComparison.Ordinal))
+            {
+                try
+                {
+                    var listing = JsonSerializer.Deserialize<CustomListing>(message.Data["FERAL_CUSTOM_LOBBY ".Length..]);
+                    Volatile.Write(ref room.Listing, listing);
+                }
+                catch (JsonException exception)
+                {
+                    logger.LogWarning(exception, "Invalid listing from room {Port}.", room.Port);
+                }
+            }
+            else logger.LogDebug("Room {Port}: {Message}", port, message.Data);
+        };
+        process.ErrorDataReceived += (_, message) =>
+        {
+            if (message.Data != null)
+                logger.LogWarning("Room {Port}: {Message}", port, message.Data);
+        };
+        process.BeginOutputReadLine();
+        process.BeginErrorReadLine();
+        rooms.Add(room);
+        logger.LogInformation("Started room on port {Port}, process {ProcessId}.", port, process.Id);
+        return room;
+    }
+
+    public void Release(Room room, int size)
     {
         lock (gate)
         {
             if (!rooms.Contains(room))
                 return;
-            room.Connections--;
-            if (room.Sealed && !Volatile.Read(ref room.JoiningClosed))
-                room.Sealed = false;
-            if (room.Connections == 0)
+            room.ReservedFighters -= size;
+            if (room.ReservedFighters == 0)
             {
                 rooms.Remove(room);
                 StopRoom(room);

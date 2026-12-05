@@ -1,8 +1,21 @@
 # Feral Fighters matchmaker
 
-The matchmaker accepts the same WebSocket connection used by the game client. It assigns each connection to the oldest room with space and starts a separate Unity dedicated-server process for each room. Four players fill a room; subsequent players go to another room. A room accepts replacements during the lobby, closes to new players when arena loading starts, and its process is stopped when its last connection leaves.
+The matchmaker accepts the same WebSocket connection used by the game client. It assigns each party to the oldest room with enough fighter slots and starts a separate Unity dedicated-server process for each room. Four fighters fill a public room. A party reserves all of its slots through one WebSocket connection. A room accepts replacements during the lobby, closes to new players when arena loading starts, and its process is stopped when its last connection leaves.
 
 The matchmaker and game servers listen on loopback only by default. A TLS WebSocket reverse proxy exposes `beastnet.evanglass.me:18773` and forwards requests to the matchmaker at `127.0.0.1:18774`. The matchmaker forwards WebSocket messages to room processes on local ports starting at 20000. This also supports Web clients; no client-side room address or additional public room ports are required.
+
+## Custom games
+
+Keep the same TLS proxy and forward both standard HTTP requests and WebSocket upgrades:
+
+- `GET /custom/lobbies` lists only configured custom rooms with available human slots.
+- WebSocket `/custom/host` creates a dedicated custom room. The first human owns setup and the room stays hidden until Unity accepts their configuration.
+- WebSocket `/custom/join/{id}` connects to the selected room. A stale, started, full, or closed room rejects the connection.
+- WebSocket `/` joins the four-fighter public queue. A party of up to three can queue together.
+
+Multi-fighter clients include a `party` query parameter on the WebSocket request. Preserve the query string when proxying requests. Unity validates the party and its fighter slots before admitting the connection. Unity publishes occupancy to the matchmaker over the room process's stdout. Clients cannot publish listings. Human slots are validated again by the dedicated server before the lobby can start. Custom rooms can run server-owned bots without starting an additional worker process. In an all-bot custom roster the host spectates, and the room is not listed because it has no human slots.
+
+Deploy matching Unity client and Linux dedicated-server builds along with this matchmaker update. Configure the NGO setup's `onlineAddress` and `onlinePort` to point to the TLS proxy. Desktop clients can override them with `-custom-endpoint HOST PORT`; this changes the browser's endpoint and does not automatically join a game. Public discovery is unavailable on the older backend.
 
 ## Build and run
 

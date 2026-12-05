@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Unity.Netcode;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -19,6 +20,39 @@ public class PlayerPunch : NetworkBehaviour
     private PlayerMove playerMove;
     private PlayerBeast playerBeast;
     private Rigidbody2D rb;
+
+    private readonly NetworkVariable<uint> confirmedBotSwings = new(0,
+        NetworkVariableReadPermission.Owner, NetworkVariableWritePermission.Server);
+    internal uint ConfirmedBotSwings => confirmedBotSwings.Value;
+
+    internal bool TryGetBotAttackBounds(int facing, float reachScale, out Bounds bounds)
+    {
+        var beastArea = playerBeast.AttackArea;
+        var area = beastArea != null ? beastArea : punchArea;
+        bounds = default;
+        if (area == null || !area.isActiveAndEnabled || punchPivot == null) return false;
+
+        bounds = area.bounds;
+        Vector3 center = bounds.center;
+        Vector3 size = bounds.size;
+        float pivotX = punchPivot.position.x;
+        if (beastArea == null && area is BoxCollider2D)
+        {
+            // The server sizes the normal attack box on spawn; use the same width on bot workers.
+            size.x = GameGlobals.Instance.punchReach * Mathf.Abs(area.transform.lossyScale.x);
+            center.x = pivotX + facing * size.x * 0.5f;
+        }
+        else if (area.transform.IsChildOf(punchPivot) &&
+            facing != (punchPivot.localScale.x < 0f ? -1 : 1))
+        {
+            center.x = pivotX * 2f - center.x;
+        }
+
+        center.x = pivotX + (center.x - pivotX) * reachScale;
+        size.x *= reachScale;
+        bounds = new Bounds(center, size);
+        return true;
+    }
 
     private Collider2D[] hits = new Collider2D[10];
 
@@ -106,8 +140,9 @@ public class PlayerPunch : NetworkBehaviour
 
         cooldown = GameGlobals.Instance.punchCooldown * playerBeast.GetPunchCooldownMultiplier();
         var visual = GetComponent<PlayerVisual>();
-        bool cougarBeast = playerBeast.IsBeast && visual.PlayerCharacter == PlayerVisual.Character.Cougar;
-        bool bearBeast = playerBeast.IsBeast && visual.PlayerCharacter == PlayerVisual.Character.Bear;
+        var original = PlayerVisual.OriginalCharacter(visual.PlayerCharacter);
+        bool cougarBeast = playerBeast.IsBeast && original == PlayerVisual.Character.Cougar;
+        bool bearBeast = playerBeast.IsBeast && original == PlayerVisual.Character.Bear;
         if (!playerBeast.AutoAttack)
         {
             if (cougarBeast || bearBeast) visual.PlayBeastPunchRpc();
@@ -118,6 +153,13 @@ public class PlayerPunch : NetworkBehaviour
         if (bearBeast)
             visual.PlayEffectRpc(CharacterSfxManager.Effect.BeastAttack);
 
+        ResolvePunch(bridge.Facing);
+    }
+
+    // Beetle checks the same hitbox throughout a dash and only hits each fighter once.
+    internal void ResolvePunch(int facing, HashSet<PlayerPunch> alreadyHit = null)
+    {
+        punchPivot.localScale = new Vector3(facing, 1f, 1f);
         ContactFilter2D filter = new ContactFilter2D();
         filter.SetLayerMask(LayerMask.GetMask("Players"));
         filter.useTriggers = false;
@@ -126,6 +168,8 @@ public class PlayerPunch : NetworkBehaviour
         Physics2D.SyncTransforms();
         int hitCount = activeArea.Overlap(filter, hits);
 
+        bool landed = false;
+        bool trackSwing = bridge.IsBotControlled && !playerBeast.IsBeast;
         for (int i = 0; i < hitCount; i++)
         {
             GameObject other = hits[i].gameObject;
@@ -135,22 +179,27 @@ public class PlayerPunch : NetworkBehaviour
             }
 
             PlayerPunch otherPunch = other.GetComponent<PlayerPunch>();
-            if (otherPunch != null)
+            if (otherPunch != null &&
+                bridge.CanAffect(otherPunch.bridge, playerBeast.AllowsFriendlyFire) &&
+                (alreadyHit == null || (!otherPunch.playerState.Eliminated && alreadyHit.Add(otherPunch))))
             {
+                landed |= !otherPunch.playerState.Eliminated;
                 bool wasBeast = playerBeast.IsBeast;
-                otherPunch.ApplyPunch(bridge, playerBeast.GetPunchDamageMultiplier(), playerBeast.GetPunchKnockbackMultiplier());
+                otherPunch.ApplyPunch(facing, playerBeast.GetPunchDamageMultiplier(), playerBeast.GetPunchKnockbackMultiplier());
                 playerBeast.Attack(other);
                 if (wasBeast && !playerBeast.IsBeast)
                     break;
             }
         }
+        if (trackSwing && landed) confirmedBotSwings.Value++;
     }
 
-    private void ApplyPunch(PlayerNetworkBridge attacker, float punchDamageMultiplier, float knockbackMultiplier)
+    private void ApplyPunch(int facing, float punchDamageMultiplier, float knockbackMultiplier)
     {
         if (!IsSpawned || !IsServer)
             return;
 
+        knockbackMultiplier *= playerBeast.IncomingKnockbackMultiplier;
         bool wasConscious = playerState.IsConscious;
         if (playerState.IsConscious && !playerState.Eliminated)
             GetComponent<PlayerVisual>().PlayEffectRpc(CharacterSfxManager.Effect.Hit);
@@ -171,7 +220,7 @@ public class PlayerPunch : NetworkBehaviour
         } else
         {
             rb.AddForce(Vector2.up * knockback.y, ForceMode2D.Impulse);
-            rb.AddForce(Vector2.right * knockback.x * attacker.Facing, ForceMode2D.Impulse);
+            rb.AddForce(Vector2.right * knockback.x * facing, ForceMode2D.Impulse);
         }
     }
 }
