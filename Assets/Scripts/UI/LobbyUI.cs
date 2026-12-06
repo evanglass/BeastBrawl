@@ -67,9 +67,6 @@ public class LobbyUI : MonoBehaviour
     private Text[] teamRosters;
     private Button switchTeamButton;
     private Button leaveLobbyButton;
-    private Button characterButton;
-    private int selectedCharacter;
-    private int selectedTeam;
     private int selectedLocalSlot;
     private Button fighterButton;
     private Text reconnectHint;
@@ -85,7 +82,7 @@ public class LobbyUI : MonoBehaviour
         rect.offsetMin = rect.offsetMax = Vector2.zero;
         reconnectHint = notice.GetComponent<Text>();
         CrystalText.Apply(reconnectHint, display: true);
-        reconnectHint.text = "CONTROLLER DISCONNECTED · PRESS CONFIRM ON A REPLACEMENT DEVICE";
+        reconnectHint.text = "DEVICE DISCONNECTED · RECONNECT OR PRESS CONFIRM ON A SPARE CONTROLLER";
         reconnectHint.alignment = TextAnchor.MiddleCenter;
         reconnectHint.fontSize = 26;
         reconnectHint.color = Color.white;
@@ -129,7 +126,7 @@ public class LobbyUI : MonoBehaviour
 #if !UNITY_SERVER || UNITY_EDITOR
         MenuTheme.StyleBackButton(leaveLobbyButton);
 #endif
-        fighterButton = MakeLobbyButton("FIGHTER", 0, () =>
+        fighterButton = MakeLobbyButton("PLAYER", 0, () =>
         {
             var party = LocalGameSession.Current;
             selectedLocalSlot = (selectedLocalSlot + 1) % Mathf.Max(1, party?.Count ?? 1);
@@ -137,14 +134,6 @@ public class LobbyUI : MonoBehaviour
         var fighterRect = (RectTransform)fighterButton.transform;
         fighterRect.anchoredPosition = new Vector2(0, 184);
         fighterRect.sizeDelta = new Vector2(400, 52);
-        characterButton = MakeLobbyButton("CHARACTER", 0, () =>
-        {
-            int next = MatchRules.NextCharacter(selectedCharacter, selectedTeam);
-            matchManager.ChooseCustomCharacterRpc(next == MatchRules.Human ? (int)PlayerVisual.Character.Eagle : next, selectedLocalSlot);
-        });
-        var characterRect = (RectTransform)characterButton.transform;
-        characterRect.anchoredPosition = new Vector2(0, 123);
-        characterRect.sizeDelta = new Vector2(400, 52);
     }
 
     private Button MakeLobbyButton(string label, float x, UnityEngine.Events.UnityAction action)
@@ -216,25 +205,12 @@ public class LobbyUI : MonoBehaviour
 
         var phase = matchManager.CurrentPhase;
         ulong localId = NetworkManager.Singleton.LocalClientId;
-        switchTeamButton.gameObject.SetActive(teams && phase == MatchManager.MatchPhase.Lobby);
-        switchTeamButton.interactable = matchManager.CanSwitchTeam(localId, selectedLocalSlot);
-        bool canChoose = matchManager.CanChooseCustomCharacter(localId);
-        characterButton.gameObject.SetActive(canChoose);
-        fighterButton.gameObject.SetActive(canChoose && partyCount > 1);
+        bool canSwitchTeams = teams && phase == MatchManager.MatchPhase.Lobby;
+        switchTeamButton.gameObject.SetActive(canSwitchTeams);
+        fighterButton.gameObject.SetActive(canSwitchTeams && partyCount > 1);
         if (fighterButton.gameObject.activeSelf)
-            fighterButton.GetComponentInChildren<Text>(true).text = "EDIT FIGHTER " + (selectedLocalSlot + 1);
-        if (canChoose)
-        {
-            for (int slot = 0; slot < matchManager.RequiredPlayers; slot++)
-            {
-                if (!matchManager.TryGetSlot(slot, out var player) || player.isBot || player.clientId != localId || player.localSlot != selectedLocalSlot) continue;
-                selectedCharacter = (int)player.character;
-                selectedTeam = player.team;
-                var characterLabel = characterButton.GetComponentInChildren<Text>(true);
-                if (characterLabel != null) characterLabel.text = "CHARACTER · " + PlayerVisual.CharacterName(player.character);
-                break;
-            }
-        }
+            fighterButton.GetComponentInChildren<Text>(true).text = "PLAYER " + (selectedLocalSlot + 1);
+        switchTeamButton.interactable = matchManager.CanSwitchTeam(localId, selectedLocalSlot);
         bool canLeave = phase == MatchManager.MatchPhase.Lobby || phase == MatchManager.MatchPhase.LobbyCountdown ||
             (matchManager.IsLocalGame && LocalGameSession.Current?.WaitingForDevice == true);
         leaveLobbyButton.gameObject.SetActive(canLeave);
@@ -243,7 +219,8 @@ public class LobbyUI : MonoBehaviour
 
     private void ReadyUp()
     {
-        if (matchManager != null && matchManager.IsSpawned && matchManager.CurrentPhase == MatchManager.MatchPhase.Overview)
+        if (matchManager != null && matchManager.IsSpawned && matchManager.CurrentPhase == MatchManager.MatchPhase.Overview &&
+            LocalGameSession.Current?.WaitingForDevice != true)
             matchManager.SetReadyRpc();
     }
 
@@ -278,7 +255,6 @@ public class LobbyUI : MonoBehaviour
             CreateCustomControls();
             lobbyPanel.SetActive(true);
             readyButton.gameObject.SetActive(false);
-            characterButton.gameObject.SetActive(false);
             fighterButton.gameObject.SetActive(false);
             switchTeamButton.gameObject.SetActive(false);
             foreach (var card in playerCards) card.background.gameObject.SetActive(false);
@@ -295,7 +271,13 @@ public class LobbyUI : MonoBehaviour
         if (!showLobby)
             return;
 
-        panelBackground.color = new Color32(255, 255, 255, countdown ? (byte)0 : (byte)255);
+#if !UNITY_SERVER || UNITY_EDITOR
+        var backdropTint = MenuTheme.BackgroundTint;
+#else
+        var backdropTint = Color.white;
+#endif
+        backdropTint.a = countdown ? 0f : 1f;
+        panelBackground.color = backdropTint;
         readyButton.gameObject.SetActive(overview && matchManager.HasHuman(NetworkManager.Singleton.LocalClientId));
 
         bool localReady = false;
@@ -323,7 +305,7 @@ public class LobbyUI : MonoBehaviour
                 continue;
             }
 
-            bool localPlayer = player.clientId == NetworkManager.Singleton.LocalClientId;
+            bool localPlayer = !player.isBot && player.clientId == NetworkManager.Singleton.LocalClientId;
 
 
             Color cardColor = localPlayer ? localCardColor : playerCardColor;
@@ -353,6 +335,12 @@ public class LobbyUI : MonoBehaviour
         else if (overview)
         {
             statusText.text = "READY UP";
+            if (matchManager.IsLocalGame)
+            {
+                var party = LocalGameSession.Current;
+                if (party?.CanLeaveBeforeFight == true && party.Count > 1)
+                    statusText.text += "  ·  P2–4 BACK: LEAVE";
+            }
         }
         else if (countdown)
         {

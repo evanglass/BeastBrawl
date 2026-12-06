@@ -10,7 +10,6 @@ public class SceneLoader : MonoBehaviour
     [SerializeField]
     private string menuScene;
 
-    [SerializeField]
     private List<string> arenaScenes;
 
     private readonly List<Camera> suspendedMenuCameras = new();
@@ -29,10 +28,8 @@ public class SceneLoader : MonoBehaviour
 
     private void Awake()
     {
-        // Add the fifth arena to the standard rotation. Custom games still replace this list.
-        if (arenaScenes != null && !arenaScenes.Contains(EnchantedForestScene))
-            arenaScenes.Add(EnchantedForestScene);
-        standardArenas = new List<string>((IEnumerable<string>)arenaScenes ?? CustomArenas);
+        standardArenas = MatchContent.Current.GetStandardRotation();
+        arenaScenes = new List<string>(standardArenas);
     }
 
     // Start is called once before the first execution of Update after the MonoBehaviour is created
@@ -189,7 +186,7 @@ public class SceneLoader : MonoBehaviour
         pendingUnload = null;
         currentArenaIndex = -1;
 
-        if (clientsTimedOut.Count > 0)
+        if (HasBlockingSceneTimeout(clientsTimedOut))
         {
             StopWaitingForArena();
             ArenaLoadFinished?.Invoke(false);
@@ -270,7 +267,7 @@ public class SceneLoader : MonoBehaviour
             return;
 
         StopWaitingForArena();
-        if (clientsTimedOut.Count > 0)
+        if (HasBlockingSceneTimeout(clientsTimedOut))
         {
             Debug.LogWarning($"Arena {sceneName} did not finish loading for every player.");
             ArenaLoadFinished?.Invoke(false);
@@ -287,6 +284,17 @@ public class SceneLoader : MonoBehaviour
 
         bool arenaReady = roundManager.SetArena(SceneManager.GetSceneByName(sceneName));
         ArenaLoadFinished?.Invoke(arenaReady);
+    }
+
+    private static bool HasBlockingSceneTimeout(List<ulong> clientsTimedOut)
+    {
+        if (clientsTimedOut.Count == 0) return false;
+        var network = NetworkManager.Singleton;
+        if (network == null || !network.IsServer || network.IsHost) return true;
+
+        // NGO also reports clients that left during a scene event as timed out.
+        // Their fighters now belong to the dedicated server, which loads the arena itself.
+        return clientsTimedOut.Exists(network.ConnectedClients.ContainsKey);
     }
 
     private void StopWaitingForArena()

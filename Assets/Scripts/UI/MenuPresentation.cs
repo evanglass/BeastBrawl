@@ -64,18 +64,6 @@ internal static class MenuPresentation
                 root.AddComponent<LobbyCardPresentation>();
             foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
             {
-                if (scene.name == "MainMenu" && child.name == "FERAL FIGHTERS" && title != null)
-                {
-                    Text heading = child.GetComponent<Text>();
-                    if (heading != null && child.Find("Menu title artwork") == null)
-                    {
-                        Image logo = CreateImage("Menu title artwork", child, title);
-                        logo.preserveAspect = true;
-                        logo.rectTransform.sizeDelta = new Vector2(840, 380);
-                        logo.rectTransform.anchoredPosition = new Vector2(0, -90);
-                        heading.enabled = false;
-                    }
-                }
                 if (scene.name == "MainMenu" && child.TryGetComponent(out Text header))
                 {
                     if (child.name is "ONLINE GAME" or "LAN GAME" or "FIND A LAN GAME") StyleTitle(header);
@@ -84,9 +72,7 @@ internal static class MenuPresentation
                 Image image = child.GetComponent<Image>();
                 if (image == null) continue;
                 if (scene.name == "MainMenu" && child.name == "Background")
-                {
                     StyleBackground(image);
-                }
                 else if (scene.name == "NGO_Setup" && child.name == "Lobby Panel")
                 {
                     StyleBackground(image); // LobbyUI controls visibility and alpha.
@@ -101,29 +87,42 @@ internal static class MenuPresentation
                 }
             }
             if (scene.name == "MainMenu" && root.name == "Menu Canvas")
-                CreateMainMenuPages(root.transform);
+                CreateMainMenuPages((RectTransform)root.transform, scene);
         }
-        if (scene.name == "MainMenu") MenuIntro.PlayOnce(scene);
     }
 
-    private static void CreateMainMenuPages(Transform canvas)
+    private static void CreateMainMenuPages(RectTransform canvas, Scene scene)
     {
         Transform main = canvas.Find("Main Menu");
-        if (main == null || main.Find("Comics Button") != null) return;
-        Button template = main.Find("Online Game Button")?.GetComponent<Button>();
-        if (template == null) return;
+        if (main == null || main.TryGetComponent<MainMenuLayout>(out _)) return;
+        Button primary = main.Find("Online Game Button")?.GetComponent<Button>();
+        RectTransform heading = main.Find("FERAL FIGHTERS") as RectTransform;
+        if (primary == null || heading == null) return;
 
-        Button comics = CreateMenuButton(template, main, "Comics", y: -184);
-        ComicTimeline.AddPage(template, canvas, main, comics);
+        if (canvas.TryGetComponent(out Canvas menuCanvas)) menuCanvas.pixelPerfect = true;
+        Button comics = CreateMenuButton(primary, main, "Comics");
+        ComicTimeline.AddPage(primary, canvas, main, comics);
 
-        Button options = CreateMenuButton(template, main, "Options", y: -258);
+        Button options = CreateMenuButton(primary, main, "Options");
         options.onClick.AddListener(() => Object.FindFirstObjectByType<LocalAudioSettingsUI>()?.OpenFrom(options));
-        Button credits = CreateMenuButton(template, main, "Credits", y: -332);
-        MenuCredits.AddPage(template, canvas, main, credits);
+        Button credits = CreateMenuButton(primary, main, "Credits");
+        MenuCredits.AddPage(primary, canvas, main, credits);
 
-        if (main.Find("Quit Button") is RectTransform quit)
-            quit.anchoredPosition = new Vector2(0, -406);
+        RectTransform logo = heading;
+        if (title != null)
+        {
+            Image artwork = CreateImage("Menu title artwork", heading, title);
+            artwork.preserveAspect = true;
+            var lighting = Resources.Load<Material>("MenuArt/TitleRelief");
+            if (lighting != null && lighting.shader.isSupported) artwork.material = lighting;
+            logo = artwork.rectTransform;
+            heading.GetComponent<Text>().enabled = false;
+        }
+        var layout = main.gameObject.AddComponent<MainMenuLayout>();
+        Button quit = main.Find("Quit Button")?.GetComponent<Button>();
+        layout.Configure(heading, logo, new[] { primary, comics, options, credits, quit });
+        if (quit != null) QuitConfirmation.Bind(canvas, main.GetComponent<CanvasGroup>(), quit);
+        if (!StudioOpening.PlayOnce(scene, layout) && !MenuIntro.PlayOnce(scene, layout)) layout.ShowImmediately();
     }
-
 }
 #endif

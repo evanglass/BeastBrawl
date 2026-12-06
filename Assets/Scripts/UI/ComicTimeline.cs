@@ -23,6 +23,16 @@ internal sealed class ComicTimeline : MonoBehaviour
         var catalog = Resources.Load<ComicCatalog>("MenuArt/Comics/ComicCatalog");
         var firstChapter = timeline.Build(template, canvas, catalog);
         BindPanel(template, main, opener, archive, () => firstChapter?.Select());
+
+        var replay = CreateMenuButton(template, archive.transform, "Replay Opening");
+        var replayRect = (RectTransform)replay.transform;
+        replayRect.anchorMin = replayRect.anchorMax = new Vector2(.5f, 0f);
+        replayRect.anchoredPosition = new Vector2(0f, 56f);
+        replayRect.sizeDelta = new Vector2(290f, 54f);
+        replay.onClick.AddListener(() => MenuIntro.TryPlay(archive.gameObject.scene, () =>
+        {
+            if (replay != null && replay.isActiveAndEnabled) replay.Select();
+        }));
     }
 
     private Button Build(Button template, Transform canvas, ComicCatalog catalog)

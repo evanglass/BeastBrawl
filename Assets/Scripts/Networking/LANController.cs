@@ -17,11 +17,50 @@ public class LANController : MonoBehaviour
     [SerializeField]
     private ushort port = 7777;
 
-    [SerializeField]
-    private string onlineAddress = "129.146.35.223.sslip.io";
+    [Serializable]
+    private sealed class ServerPreset
+    {
+        public string name;
+        public string baseUrl;
+    }
 
-    [SerializeField]
-    private ushort onlinePort = 443;
+    [SerializeField] private ServerPreset[] onlineServers =
+    {
+        new() { name = "Main Server", baseUrl = "https://129.146.35.223.sslip.io" },
+        new() { name = "AWS Server", baseUrl = "https://server.daratsianakis.com" },
+        new() { name = "Local Benchmark", baseUrl = "http://127.0.0.1:18774" }
+    };
+
+    internal const ushort OnlineProtocol = 1;
+    internal const string ServerUnavailableMessage = "Game Servers Not Available";
+    internal const string ServerUnavailableDetail = "Check your connection and/or try again later.";
+    private const string ServerPreference = "FeralFighters.OnlineServer";
+    private const float HealthCacheSeconds = 10f;
+
+    internal enum ServerStatus { Unknown, Checking, Available, Unreachable, Incompatible }
+
+    private readonly List<(string Name, Uri Base)> serverOptions = new();
+    private int selectedServer;
+    private int probingRevision = -1;
+    private float checkedAt;
+    private float responseMilliseconds;
+    private bool commandLineServer;
+    internal int ServerRevision { get; private set; }
+    internal ServerStatus OnlineStatus { get; private set; }
+    internal float ServerResponseMilliseconds => responseMilliseconds;
+    internal string ServerName => serverOptions.Count == 0 ? "No Server Configured" : serverOptions[selectedServer].Name;
+    internal Uri ServerBase => serverOptions.Count == 0 ? null : serverOptions[selectedServer].Base;
+    internal bool CanChangeServer => !commandLineServer && serverOptions.Count > 1 &&
+        (nm?.IsListening != true || (IsLocalEditorHost() && nm.IsHost && nm.ConnectedClientsIds.Count <= 1 &&
+            FindFirstObjectByType<MatchManager>()?.CustomGame != true));
+
+    [Serializable]
+    private sealed class HealthResponse
+    {
+        public string status;
+        public string service;
+        public int protocol;
+    }
 
     [SerializeField]
     private ushort dedicatedServerPort = 18774;
@@ -148,6 +187,7 @@ public class LANController : MonoBehaviour
 
     private void Awake()
     {
+        LoadServerPresets();
         ConfigureNetworking();
     }
 
@@ -157,6 +197,7 @@ public class LANController : MonoBehaviour
 
         if (nm != null && !nm.IsListening)
         {
+            nm.NetworkConfig.ProtocolVersion = OnlineProtocol;
             nm.NetworkConfig.ConnectionApproval = true;
             nm.ConnectionApprovalCallback = ApproveConnection;
             nm.OnClientDisconnectCallback -= ForgetParty;
@@ -220,16 +261,150 @@ public class LANController : MonoBehaviour
                 if (clientId == customCreator) customCreator = null;
             };
         }
-#else
-        var args = Environment.GetCommandLineArgs();
-        int endpoint = Array.IndexOf(args, "-custom-endpoint");
-        if (endpoint >= 0 && endpoint + 2 < args.Length &&
-            ushort.TryParse(args[endpoint + 2], out ushort customPort) && customPort > 0)
+#endif
+    }
+
+    private void LoadServerPresets()
+    {
+#if !UNITY_SERVER || UNITY_EDITOR
+        foreach (var preset in onlineServers ?? Array.Empty<ServerPreset>())
+            if (preset != null && TryServerUrl(preset.baseUrl, out var url) && !serverOptions.Exists(item => item.Base.Equals(url)))
+                serverOptions.Add((string.IsNullOrWhiteSpace(preset.name) ? url.Host : preset.name, url));
+
+        string saved = PlayerPrefs.GetString(ServerPreference, "");
+        int preferred = serverOptions.FindIndex(item => item.Base.AbsoluteUri == saved);
+        if (preferred >= 0) selectedServer = preferred;
+
+        string[] args = Environment.GetCommandLineArgs();
+        int urlArgument = Array.IndexOf(args, "-feral-server-url");
+        Uri overrideUrl = null;
+        if (urlArgument >= 0 && urlArgument + 1 < args.Length)
+            TryServerUrl(args[urlArgument + 1], out overrideUrl);
+        else
         {
-            onlineAddress = args[endpoint + 1];
-            onlinePort = customPort;
+            int endpoint = Array.IndexOf(args, "-custom-endpoint");
+            if (endpoint >= 0 && endpoint + 2 < args.Length &&
+                ushort.TryParse(args[endpoint + 2], out ushort port) && port != 0)
+                TryServerUrl($"https://{args[endpoint + 1]}:{port}/", out overrideUrl);
+        }
+        if (overrideUrl != null)
+        {
+            serverOptions.Add(("Command-Line Server", overrideUrl));
+            selectedServer = serverOptions.Count - 1;
+            commandLineServer = true;
         }
 #endif
+    }
+
+    private static bool TryServerUrl(string value, out Uri result)
+    {
+        result = null;
+        if (!Uri.TryCreate(value?.Trim(), UriKind.Absolute, out var url) || url.Host.Length == 0 ||
+            url.UserInfo.Length != 0 || url.Query.Length != 0 || url.Fragment.Length != 0 || url.Port < 1) return false;
+        bool allowed = url.Scheme == Uri.UriSchemeHttps;
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        allowed |= url.Scheme == Uri.UriSchemeHttp &&
+            (url.Host == "127.0.0.1" || url.Host == "localhost") &&
+            Application.platform != RuntimePlatform.WebGLPlayer;
+#endif
+        if (!allowed) return false;
+        result = new Uri(url.AbsoluteUri.TrimEnd('/') + "/");
+        return true;
+    }
+
+    internal void CycleServer()
+    {
+        if (!CanChangeServer) return;
+        selectedServer = (selectedServer + 1) % serverOptions.Count;
+        PlayerPrefs.SetString(ServerPreference, ServerBase.AbsoluteUri);
+        PlayerPrefs.Save();
+        ServerRevision++;
+        OnlineStatus = ServerStatus.Unknown;
+    }
+
+    internal void WarmOnlineAvailability()
+    {
+        if (ServerBase != null)
+            StartCoroutine(CheckOnlineAvailability(null));
+    }
+
+    internal IEnumerator CheckOnlineAvailability(Action<bool> completed, bool refresh = false)
+    {
+        int revision = ServerRevision;
+        Uri server = ServerBase;
+        if (server == null)
+        {
+            OnlineStatus = ServerStatus.Unreachable;
+            completed?.Invoke(false);
+            yield break;
+        }
+        if (probingRevision != revision)
+        {
+            float cache = OnlineStatus == ServerStatus.Available ? HealthCacheSeconds : 2f;
+            if (!refresh && OnlineStatus != ServerStatus.Unknown && Time.realtimeSinceStartup - checkedAt < cache)
+            {
+                completed?.Invoke(OnlineStatus == ServerStatus.Available);
+                yield break;
+            }
+            probingRevision = revision;
+            StartCoroutine(ProbeOnline(server, revision));
+        }
+        while (probingRevision == revision && ServerRevision == revision) yield return null;
+        completed?.Invoke(ServerRevision == revision && OnlineStatus == ServerStatus.Available);
+    }
+
+    private IEnumerator ProbeOnline(Uri server, int revision)
+    {
+        OnlineStatus = ServerStatus.Checking;
+        float started = Time.realtimeSinceStartup;
+        using var request = UnityWebRequest.Get(new Uri(server, "health").AbsoluteUri);
+        request.timeout = 3;
+        request.redirectLimit = 0;
+        var status = ServerStatus.Unreachable;
+        UnityWebRequestAsyncOperation operation = null;
+        try { operation = request.SendWebRequest(); }
+        catch (InvalidOperationException) { }
+        if (operation != null)
+        {
+            yield return operation;
+            if (request.result == UnityWebRequest.Result.Success)
+            {
+                status = ServerStatus.Incompatible;
+                try
+                {
+                    var health = JsonUtility.FromJson<HealthResponse>(request.downloadHandler.text);
+                    if (health?.status == "ok" && health.service == "feral-matchmaker" && health.protocol == OnlineProtocol)
+                        status = ServerStatus.Available;
+                }
+                catch (ArgumentException) { }
+            }
+        }
+
+        if (probingRevision == revision) probingRevision = -1;
+        if (revision != ServerRevision) yield break;
+        checkedAt = Time.realtimeSinceStartup;
+        responseMilliseconds = (checkedAt - started) * 1000f;
+        OnlineStatus = status;
+    }
+
+    private bool OnlineReady => OnlineStatus == ServerStatus.Available &&
+        Time.realtimeSinceStartup - checkedAt <= HealthCacheSeconds && ServerBase != null;
+
+    private bool ConfigureOnlineTransport(string path, string[] names)
+    {
+        ConfigureNetworking();
+        if (!OnlineReady || nm == null || nm.IsListening || !nm.TryGetComponent(out UnityTransport transport))
+            return false;
+
+        Uri route = new(ServerBase, path);
+        CancelFindGames();
+        transport.UseWebSockets = true;
+        transport.UseEncryption = route.Scheme == Uri.UriSchemeHttps;
+        if (transport.UseEncryption) transport.SetClientSecrets(route.IdnHost);
+        transport.SetConnectionData(route.IdnHost, (ushort)route.Port);
+        transport.ConnectionData.WebSocketPath = PartyPath(route.AbsolutePath, names);
+        SetLocalParty(names);
+        return true;
     }
 
     internal bool CanConfigureCustomLobby(ulong clientId) =>
@@ -239,6 +414,18 @@ public class LANController : MonoBehaviour
     private sealed class CustomLobbyList
     {
         public CustomLobbyListing[] lobbies;
+    }
+
+    internal bool UsesEditorLobbyBrowser
+    {
+        get
+        {
+#if UNITY_EDITOR
+            return IsLocalEditorSession && virtualPlayer;
+#else
+            return false;
+#endif
+        }
     }
 
     internal IEnumerator BrowseCustomLobbies(Action<CustomLobbyListing[], string> completed)
@@ -259,12 +446,19 @@ public class LANController : MonoBehaviour
             yield break;
         }
 #endif
-        using var request = UnityWebRequest.Get($"https://{onlineAddress}:{onlinePort}/custom/lobbies");
-        request.timeout = 8;
+        Uri server = ServerBase;
+        if (!OnlineReady)
+        {
+            completed(Array.Empty<CustomLobbyListing>(), ServerUnavailableMessage);
+            yield break;
+        }
+        using var request = UnityWebRequest.Get(new Uri(server, "custom/lobbies").AbsoluteUri);
+        request.timeout = 5;
+        request.redirectLimit = 0;
         yield return request.SendWebRequest();
         if (request.result != UnityWebRequest.Result.Success)
         {
-            completed(Array.Empty<CustomLobbyListing>(), "The lobby service is unavailable. Try Refresh.");
+            completed(Array.Empty<CustomLobbyListing>(), ServerUnavailableMessage);
             yield break;
         }
 
@@ -282,19 +476,8 @@ public class LANController : MonoBehaviour
     internal bool ConnectPublicCustomLobby(string lobbyId, string[] names = null)
     {
         if (lobbyId != null && !Guid.TryParse(lobbyId, out _)) return false;
-        ConfigureNetworking();
-        if (nm == null || nm.IsListening) return false;
-        var transport = nm.GetComponent<UnityTransport>();
-        if (transport == null) return false;
-
-        string path = lobbyId == null ? "/custom/host" : "/custom/join/" + lobbyId;
-        transport.UseWebSockets = true;
-        transport.UseEncryption = true;
-        transport.SetClientSecrets(onlineAddress);
-        transport.SetConnectionData(onlineAddress, onlinePort);
-        transport.ConnectionData.WebSocketPath = PartyPath(path, names);
-        SetLocalParty(names);
-        return nm.StartClient();
+        string path = lobbyId == null ? "custom/host" : "custom/join/" + lobbyId;
+        return ConfigureOnlineTransport(path, names) && nm.StartClient();
     }
 
     private static string PartyPath(string path, string[] names) =>
@@ -536,25 +719,7 @@ public class LANController : MonoBehaviour
 
     public bool JoinOnline() => JoinOnline(null);
 
-    internal bool JoinOnline(string[] names)
-    {
-        ConfigureNetworking();
-        if (nm == null || nm.IsListening || string.IsNullOrWhiteSpace(onlineAddress) || onlinePort == 0 ||
-            !nm.TryGetComponent(out UnityTransport transport)) return false;
-
-        CancelFindGames();
-        transport.UseWebSockets = true;
-        transport.UseEncryption = true;
-        transport.SetClientSecrets(onlineAddress);
-        transport.SetConnectionData(onlineAddress, onlinePort);
-#if DEVELOPMENT_BUILD && !UNITY_EDITOR
-        transport.ConnectionData.WebSocketPath = PartyPath("/feral-test", names);
-#else
-        transport.ConnectionData.WebSocketPath = PartyPath("/", names);
-#endif
-        SetLocalParty(names);
-        return nm.StartClient();
-    }
+    internal bool JoinOnline(string[] names) => ConfigureOnlineTransport("", names) && nm.StartClient();
 
     public bool JoinGame(string ipAddress, ushort gamePort) => JoinGame(ipAddress, gamePort, null);
 

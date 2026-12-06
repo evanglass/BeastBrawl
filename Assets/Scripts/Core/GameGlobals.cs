@@ -8,25 +8,25 @@ public class GameGlobals : MonoBehaviour
     public float consciousnessRecoveryRate = 5f;
     public float consciousnessRecoveryPerPress = 2f;
     public float consciousnessLossMultiplier = 2f;
-    public float boundaryY = -10f;
+    public float boundaryY = -22f;
 
     [Header("Movement")]
-    public float moveSpeed = 7f;
+    public float moveSpeed = 15f;
     public float acceleration = 60f;
-    public float jumpForce = 10f;
+    public float jumpForce = 20f;
     public float gravityScale = 5f;
     public float wallSlidingSpeed = 0.5f;
-    public float wallJumpForce = 5f;
+    public float wallJumpForce = 10f;
     public int maxJumps = 2;
 
     [Header("Damage")]
     public float punchDamage = 20f;
-    public float punchCooldown = 1f;
+    public float punchCooldown = 0.2f;
     public float punchReach = 1f;
-    public Vector2 punchKnockback = new Vector2(20, 40);
+    public Vector2 punchKnockback = new(20f, 10f);
     public Vector2 unconsciousPunchKnockbackMultiplier = Vector2.one;
-    public float beastMeterGainRate = 5f;
-    public float beastMeterGainPerHit = 5f;
+    public float beastMeterGainRate = 2f;
+    public float beastMeterGainPerHit = 15f;
     public float beastDuration = 5f;
 
     [Header("Simulation")]

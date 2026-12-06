@@ -89,7 +89,16 @@ public class PlayerNetworkBridge : NetworkBehaviour
 
     internal bool HasLocalInput => IsClient && IsOwner && !IsBotControlled && GetComponent<PlayerInput>().enabled;
 
-    internal void PairLocalDevice(InputDevice device)
+    internal bool IsPairedTo(InputDevice device, Mouse mouse)
+    {
+        var input = GetComponent<PlayerInput>();
+        if (!input.enabled) return false;
+        var devices = input.devices;
+        return device is Keyboard ? devices.Count == 2 && (devices[0] == device && devices[1] == mouse || devices[1] == device && devices[0] == mouse)
+            : devices.Count == 1 && devices[0] == device;
+    }
+
+    internal void PairLocalDevice(InputDevice device, Mouse mouse = null)
     {
         var input = GetComponent<PlayerInput>();
         if (input.enabled && device == null && IsSpawned && IsClient && IsOwner &&
@@ -100,8 +109,8 @@ public class PlayerNetworkBridge : NetworkBehaviour
         if (device == null || !IsClient || !IsOwner || IsBotControlled) return;
         input.neverAutoSwitchControlSchemes = true;
         input.enabled = true;
-        if (device is Keyboard && Mouse.current != null)
-            input.SwitchCurrentControlScheme("Keyboard&Mouse", device, Mouse.current);
+        if (device is Keyboard)
+            input.SwitchCurrentControlScheme("Keyboard&Mouse", device, mouse);
         else
             input.SwitchCurrentControlScheme(device is Gamepad ? "Gamepad" : "Joystick", device);
     }

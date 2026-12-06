@@ -15,7 +15,7 @@ public sealed class LocalGameSession : MonoBehaviour
     {
         internal string Name;
         internal InputDevice Device;
-        internal InputDevice LastDevice;
+        internal Mouse Mouse;
         internal PlayerNetworkBridge Fighter;
     }
 
@@ -24,9 +24,11 @@ public sealed class LocalGameSession : MonoBehaviour
     private SceneLoader sceneLoader;
     private int setupLimit;
     private Action setupChanged;
+    private Func<bool> canJoinDuringSetup;
     private int setupFrame;
     private int joinedDeviceFrame = -1;
     private bool paused;
+    private bool matchStarted;
     private float previousTimeScale;
     private bool previousAudioPause;
 
@@ -34,9 +36,11 @@ public sealed class LocalGameSession : MonoBehaviour
     internal int Count => members.Count;
     internal bool InMatch => match != null && match.IsSpawned;
     internal bool IsPaused => paused;
-    internal bool WaitingForDevice => InMatch && members.Exists(member => !Available(member.Device));
+    internal bool CanLeaveBeforeFight => !matchStarted && match != null && match.IsLocalGame;
+    internal bool WaitingForDevice => InMatch && members.Exists(member => !Available(member));
     internal bool RestrictNavigation => members.Count > 0 && (setupLimit != 0 || InMatch);
-    internal InputDevice Primary => members.Count > 0 ? members[0].Device : null;
+    internal InputDevice Primary => members.Count > 0 && Available(members[0]) ? members[0].Device : null;
+    internal Mouse PrimaryMouse => Primary is Keyboard ? members[0].Mouse : null;
 
     private void Awake()
     {
@@ -46,7 +50,22 @@ public sealed class LocalGameSession : MonoBehaviour
 
     internal string NameAt(int index) => members[index].Name;
     internal void SetName(int index, string value) => members[index].Name = value;
-    internal string DeviceLabel(int index) => members[index].Device?.displayName ?? "Disconnected";
+    internal string DeviceLabel(int index) => Available(members[index])
+        ? members[index].Device is Keyboard ? "Keyboard & Mouse" : members[index].Device.displayName
+        : "Controller disconnected";
+    internal bool HasMissingDevice => members.Exists(member => !Available(member));
+    internal bool HasKeyboard => members.Exists(member => member.Device is Keyboard);
+    internal static bool IsController(InputDevice device) => device is Gamepad or Joystick;
+
+    internal void AssignPrimary(InputDevice menuDevice)
+    {
+        if (Count != 0 || InMatch) return;
+        var mouse = menuDevice as Mouse ?? Mouse.current;
+        var device = IsController(menuDevice) || menuDevice is Keyboard ? menuDevice : Keyboard.current;
+        if (!Connected(device) && Connected(Gamepad.current)) device = Gamepad.current;
+        if (!Connected(device)) return;
+        members.Add(new Member { Device = device, Mouse = device is Keyboard ? mouse : null, Name = "Player 1" });
+    }
 
     internal string[] Names()
     {
@@ -55,10 +74,11 @@ public sealed class LocalGameSession : MonoBehaviour
         return names;
     }
 
-    internal void Edit(int limit, Action changed)
+    internal void Edit(int limit, Action changed, Func<bool> canJoin = null)
     {
         setupLimit = limit;
         setupChanged = changed;
+        canJoinDuringSetup = canJoin;
         setupFrame = Time.frameCount;
     }
 
@@ -66,51 +86,69 @@ public sealed class LocalGameSession : MonoBehaviour
     {
         setupLimit = 0;
         setupChanged = null;
+        canJoinDuringSetup = null;
     }
 
     internal void AddKeyboard()
     {
-        if (Keyboard.current != null && Mouse.current != null) Add(Keyboard.current);
+        if (HasKeyboard || !Connected(Keyboard.current) || !Connected(Mouse.current)) return;
+        if (TryAdd(Keyboard.current, Mouse.current)) setupChanged?.Invoke();
     }
 
     internal void Remove(int index)
     {
-        if (InMatch) return;
+        if (InMatch || index <= 0 || index >= members.Count) return;
         members.RemoveAt(index);
         setupChanged?.Invoke();
     }
 
-    private void Add(InputDevice device)
+    private bool TryAdd(InputDevice device, Mouse mouse = null)
     {
-        if (InMatch || members.Count >= setupLimit || members.Exists(member => member.Device == device)) return;
+        if (InMatch || members.Count >= setupLimit || Owns(device)) return false;
         joinedDeviceFrame = Time.frameCount;
-        members.Add(new Member { Device = device, LastDevice = device, Name = "Player " + (members.Count + 1) });
-        setupChanged?.Invoke();
+        int number = members.Count + 1;
+        while (members.Exists(member => member.Name == "Player " + number)) number++;
+        members.Add(new Member { Device = device, Mouse = mouse, Name = "Player " + number });
+        return true;
+    }
+
+    private bool Owns(InputDevice device) => members.Exists(member => member.Device == device || member.Mouse == device);
+
+    private bool TryReplace(InputDevice device)
+    {
+        if (Owns(device)) return false;
+        // A different controller can stand in for a missing controller, but never
+        // takes over the keyboard slot just because its mouse was unplugged.
+        var missing = members.Find(member => IsController(member.Device) && !Available(member));
+        if (missing == null) return false;
+        missing.Device = device;
+        joinedDeviceFrame = Time.frameCount;
+        return true;
     }
 
     internal bool CanEnter(int minimum, int maximum)
     {
         if (Count < minimum || Count > maximum) return false;
-        return members.TrueForAll(member => Available(member.Device) && MatchManager.ValidName(member.Name));
+        return members.TrueForAll(member => Available(member) && MatchManager.ValidName(member.Name));
     }
 
     private void Update()
     {
-        if (setupLimit != 0 && Time.frameCount != setupFrame)
+        if (setupLimit != 0 && Time.frameCount != setupFrame && canJoinDuringSetup?.Invoke() != false)
         {
+            bool changed = false;
+            for (int i = members.Count - 1; i > 0; i--)
+            {
+                if (!Available(members[i]) || !ControllerBack(members[i].Device)) continue;
+                members.RemoveAt(i);
+                changed = true;
+            }
             foreach (var device in InputSystem.devices)
             {
-                if (!ControllerConfirm(device)) continue;
-                var missing = members.Find(member => !Available(member.Device));
-                if (missing != null && !members.Exists(member => member.Device == device))
-                {
-                    joinedDeviceFrame = Time.frameCount;
-                    missing.Device = missing.LastDevice = device;
-                    setupChanged?.Invoke();
-                }
-                else Add(device);
-                break;
+                if (!Connected(device) || !ControllerConfirm(device)) continue;
+                changed |= TryReplace(device) || TryAdd(device);
             }
+            if (changed) setupChanged?.Invoke();
         }
 
         if (sceneLoader?.ReturningToMenu == true) return;
@@ -130,46 +168,65 @@ public sealed class LocalGameSession : MonoBehaviour
             return;
         }
 
+        bool hadMissingDevice = WaitingForDevice;
+        if (hadMissingDevice)
+        {
+            foreach (var device in InputSystem.devices)
+                if (Connected(device) && ControllerConfirm(device)) TryReplace(device);
+        }
+
         for (int i = 0; i < members.Count; i++)
         {
             var member = members[i];
-            if (member.Device != null && !Available(member.Device))
-            {
-                member.Fighter?.PairLocalDevice(null);
-                member.Device = null;
-            }
-
             var fighter = match.GetPartyFighter(network.LocalClientId, i);
-            if (fighter == member.Fighter) continue;
-            if (member.Fighter != null) member.Fighter.PairLocalDevice(null);
-            member.Fighter = fighter;
-            fighter?.PairLocalDevice(Available(member.Device) ? member.Device : null);
-        }
-
-        bool waiting = WaitingForDevice;
-        if (waiting)
-        {
-            foreach (var device in InputSystem.devices)
+            if (fighter != member.Fighter)
             {
-                if (!Available(device) || !Confirm(device) || members.Exists(member => member.Device == device)) continue;
-                var member = members.Find(candidate => !Available(candidate.Device) && candidate.LastDevice == device)
-                    ?? members.Find(candidate => !Available(candidate.Device));
-                member.Device = member.LastDevice = device;
-                member.Fighter?.PairLocalDevice(device);
-                break;
+                if (member.Fighter != null) member.Fighter.PairLocalDevice(null);
+                member.Fighter = fighter;
             }
+
+            bool available = Available(member);
+            // Check the actual paired devices: returning controllers keep their slot, but
+            // a replacement needs to be explicitly paired even if the fighter is unchanged.
+            if (fighter != null && (available
+                ? !fighter.IsPairedTo(member.Device, member.Mouse) : fighter.HasLocalInput))
+                fighter.PairLocalDevice(available ? member.Device : null, member.Mouse);
         }
 
+        matchStarted |= match.CurrentPhase >= MatchManager.MatchPhase.RoundCountdown;
         bool active = match.CurrentPhase >= MatchManager.MatchPhase.Overview &&
             match.CurrentPhase < MatchManager.MatchPhase.MatchFinished;
         if (match.IsLocalGame && active && WaitingForDevice) Pause();
         else Resume();
 
-        if (!waiting && match.CurrentPhase == MatchManager.MatchPhase.Overview && match.MatchTime >= match.PhaseDeadline)
+#if !UNITY_SERVER || UNITY_EDITOR
+        if (FindFirstObjectByType<LocalAudioSettingsUI>()?.IsOpen == true) return;
+#endif
+        if (CanLeaveBeforeFight && LeaveBeforeFight())
+            return;
+        if (hadMissingDevice || WaitingForDevice) return;
+        bool overview = match.CurrentPhase == MatchManager.MatchPhase.Overview &&
+            match.MatchTime >= match.PhaseDeadline;
+        for (int i = 0; i < members.Count; i++)
+            if (overview && Confirm(members[i].Device)) match.ReadyPartyMemberRpc(i);
+    }
+
+    private bool LeaveBeforeFight()
+    {
+        if (sceneLoader == null) return false;
+        bool left = false;
+        for (int i = members.Count - 1; i > 0; i--)
         {
-            for (int i = 0; i < members.Count; i++)
-                if (Confirm(members[i].Device)) match.ReadyPartyMemberRpc(i);
+            var member = members[i];
+            if (!Available(member) || !ControllerBack(member.Device)) continue;
+            if (member.Fighter != null) member.Fighter.PairLocalDevice(null);
+            members.RemoveAt(i);
+            left = true;
         }
+        // The advertised roster is fixed once the host creates its lobby.
+        // Return to setup through the usual shutdown path with the remaining party.
+        if (left) sceneLoader.ReturnToMenu();
+        return left;
     }
 
     private void Pause()
@@ -194,7 +251,12 @@ public sealed class LocalGameSession : MonoBehaviour
     internal void ClearMatch()
     {
         Resume();
-        foreach (var member in members) member.Fighter = null;
+        foreach (var member in members)
+        {
+            if (member.Fighter != null) member.Fighter.PairLocalDevice(null);
+            member.Fighter = null;
+        }
+        matchStarted = false;
         match = null;
     }
 
@@ -204,8 +266,24 @@ public sealed class LocalGameSession : MonoBehaviour
         if (Current == this) Current = null;
     }
 
-    private static bool Available(InputDevice device) => device != null && device.added && device.enabled &&
-        (device is not Keyboard || Mouse.current != null && Mouse.current.enabled);
+    private static bool Connected(InputDevice device) => device != null && device.added && device.enabled;
+
+    private static bool Available(Member member) => Connected(member.Device) &&
+        (member.Device is not Keyboard || Connected(member.Mouse));
+
+    internal static bool ControllerBack(InputDevice device) => device switch
+    {
+        Gamepad pad => pad.buttonEast.wasPressedThisFrame,
+        Joystick joystick => JoystickButton(joystick, IsRockCandy(joystick) ? 3 : 2),
+        _ => false
+    };
+
+    private static bool JoystickButton(Joystick joystick, int number) =>
+        joystick.TryGetChildControl<ButtonControl>("Button " + number)?.wasPressedThisFrame == true;
+
+    internal static bool IsRockCandy(Joystick joystick) =>
+        joystick?.description.product?.IndexOf("Rock Candy Wired Controller for Nintendo Switch",
+            StringComparison.OrdinalIgnoreCase) >= 0;
 
     private static bool Confirm(InputDevice device) =>
         device is Keyboard keyboard ? keyboard.spaceKey.wasPressedThisFrame : ControllerConfirm(device);
@@ -214,8 +292,7 @@ public sealed class LocalGameSession : MonoBehaviour
     {
         if (device is Gamepad gamepad) return gamepad.buttonSouth.wasPressedThisFrame;
         if (device is not Joystick joystick) return false;
-        bool rock = joystick.description.product?.IndexOf("Rock Candy Wired Controller for Nintendo Switch",
-            StringComparison.OrdinalIgnoreCase) >= 0;
+        bool rock = IsRockCandy(joystick);
         return joystick.TryGetChildControl<ButtonControl>(rock ? "Button 2" : "Button 1")?.wasPressedThisFrame == true &&
             joystick.TryGetChildControl<ButtonControl>(rock ? "Button 1" : "Button 3") != null &&
             joystick.TryGetChildControl<ButtonControl>("Button 4") != null;

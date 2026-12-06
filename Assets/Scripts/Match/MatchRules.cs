@@ -10,29 +10,46 @@ public static class MatchRules
     public static int TeamForSlot(MatchGameMode mode, int teamSize, int slot) =>
         mode == MatchGameMode.TeamFight ? slot / teamSize + 1 : NoTeam;
 
-    public static bool CharacterAllowed(int character, int team) =>
-        character == (int)PlayerVisual.Character.Beetle ||
-        (character >= (int)PlayerVisual.Character.Eagle &&
-         character <= (int)(team == 2 ? PlayerVisual.Character.Mamba : PlayerVisual.Character.Snake));
-
-    internal static int NextCharacter(int current, int team)
+    public static bool CharacterAllowed(int character, int team, bool bot = false)
     {
-        for (int i = current + 1; i <= (int)PlayerVisual.Character.Beetle; i++)
-            if (CharacterAllowed(i, team)) return i;
+        var fighter = (PlayerVisual.Character)character;
+        bool counterpart = PlayerVisual.OriginalCharacter(fighter) != fighter;
+        return (team == 2 ? counterpart : !counterpart) && MatchContent.Current.IsCharacterEnabled(character, bot);
+    }
+
+    internal static int NextCharacter(int current, int team, bool bot = false)
+    {
+        for (int i = current + 1; i <= (int)PlayerVisual.Character.Mamba; i++)
+            if (CharacterAllowed(i, team, bot)) return i;
         return Human;
     }
 
-    internal static int RandomCharacter(int team)
+    internal static int ReplacementCharacter(int current, int team, bool bot = false)
     {
-        // Dark variants are ordered between the original four fighters and Beetle.
-        int countBeforeBeetle = (int)(team == 2 ? PlayerVisual.Character.Mamba : PlayerVisual.Character.Snake);
-        int choice = UnityEngine.Random.Range(1, countBeforeBeetle + 2);
-        return choice > countBeforeBeetle ? (int)PlayerVisual.Character.Beetle : choice;
+        if (CharacterAllowed(current, team, bot)) return current;
+        var original = PlayerVisual.OriginalCharacter((PlayerVisual.Character)current);
+        var candidate = team == 2 ? original switch
+        {
+            PlayerVisual.Character.Eagle => PlayerVisual.Character.Hawk,
+            PlayerVisual.Character.Bear => PlayerVisual.Character.BlackBear,
+            PlayerVisual.Character.Cougar => PlayerVisual.Character.Panther,
+            PlayerVisual.Character.Snake => PlayerVisual.Character.Mamba,
+            _ => PlayerVisual.Character.None
+        } : original;
+        return CharacterAllowed((int)candidate, team, bot) ? (int)candidate : NextCharacter(Human, team, bot);
+    }
+
+    internal static int RandomBotCharacter(int team)
+    {
+        var candidates = new System.Collections.Generic.List<int>();
+        for (int i = NextCharacter(Human, team, bot: true); i != Human; i = NextCharacter(i, team, bot: true))
+            candidates.Add(i);
+        return candidates.Count == 0 ? Human : candidates[UnityEngine.Random.Range(0, candidates.Count)];
     }
 
     public static bool ValidRoster(MatchGameMode mode, int teamSize, int[] slots, bool simulation)
     {
-        if (slots == null || (mode != MatchGameMode.FreeForAll && mode != MatchGameMode.TeamFight))
+        if (slots == null || !MatchContent.Current.IsModeEnabled(mode))
             return false;
         if (mode == MatchGameMode.TeamFight)
         {
@@ -44,8 +61,17 @@ public static class MatchRules
         for (int i = 0; i < slots.Length; i++)
         {
             int slot = slots[i];
-            if (slot == Human) humans++;
-            else if (slot != RandomBot && !CharacterAllowed(slot, TeamForSlot(mode, teamSize, i))) return false;
+            int team = TeamForSlot(mode, teamSize, i);
+            if (slot == Human)
+            {
+                if (NextCharacter(Human, team) == Human) return false;
+                humans++;
+            }
+            else if (slot == RandomBot)
+            {
+                if (NextCharacter(Human, team, bot: true) == Human) return false;
+            }
+            else if (!CharacterAllowed(slot, team, bot: true)) return false;
         }
         return !simulation || humans == 0;
     }

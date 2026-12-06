@@ -145,3 +145,6 @@ __pycache__/
 
 # macOS metadata
 .DS_Store
+
+# Local dedicated-server benchmark builds, logs and measurements
+/.feral-benchmark/

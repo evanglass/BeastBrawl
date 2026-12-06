@@ -15,7 +15,11 @@ Keep the same TLS proxy and forward both standard HTTP requests and WebSocket up
 
 Multi-fighter clients include a `party` query parameter on the WebSocket request. Preserve the query string when proxying requests. Unity validates the party and its fighter slots before admitting the connection. Unity publishes occupancy to the matchmaker over the room process's stdout. Clients cannot publish listings. Human slots are validated again by the dedicated server before the lobby can start. Custom rooms can run server-owned bots without starting an additional worker process. In an all-bot custom roster the host spectates, and the room is not listed because it has no human slots.
 
-Deploy matching Unity client and Linux dedicated-server builds along with this matchmaker update. Configure the NGO setup's `onlineAddress` and `onlinePort` to point to the TLS proxy. Desktop clients can override them with `-custom-endpoint HOST PORT`; this changes the browser's endpoint and does not automatically join a game. Public discovery is unavailable on the older backend.
+Deploy matching Unity client and Linux dedicated-server builds along with this matchmaker update. In Unity open `Assets/NGO_Minimal_Setup/NGO_Setup.unity`, select **LAN Controller**, and edit **Online Servers** on its script component. Each preset is a label and an HTTP(S) base URL. Players select a preset in **Options → Servers**. A desktop launch can temporarily override the preset with `-feral-server-url BASE_URL`. The older `-custom-endpoint HOST PORT` override still selects an HTTPS endpoint.
+
+The client checks `GET <base>/health` before online matchmaking, hosting, and browsing. A compatible response includes `{"status":"ok","service":"feral-matchmaker","protocol":1}`. Keep the matchmaker version and Unity's NGO protocol version in sync when changing the wire format. Health responses are uncached and permit WebGL cross-origin requests. A successful probe verifies the gateway and its advertised protocol. A room can still fail to start or fill after the check.
+
+A preset can include a path prefix, such as `https://games.example.com/staging/`. Forward health, browsing and WebSocket routes under the same prefix, strip the prefix at the proxy, and preserve the query string. Desktop development builds and the Editor can also reach the loopback-only [local benchmark setup](../Benchmark/README.md).
 
 ## Build and run
 

@@ -17,6 +17,18 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
     private GameObject panel;
     private GameObject audioPage;
     private GameObject controlsPage;
+    private GameObject serverPage;
+    private Button serverTab;
+    private Button nextServer;
+    private Button checkServer;
+    private Text serverName;
+    private Text serverAddress;
+    private Text serverStatus;
+    private LANController lan;
+    private CanvasGroup serverToast;
+    private Coroutine toastRoutine;
+    private enum Tab { Audio, Controls, Servers }
+    private Tab currentTab;
     private Button audioTab;
     private Button controlsTab;
     private RectTransform tabMarker;
@@ -71,16 +83,45 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
         Place(heading.rectTransform, new Vector2(0, 241), new Vector2(500, 58));
         MenuTheme.StyleTitle(heading);
 
-        audioTab = MakeButton("Audio", panel.transform, new Vector2(-135, 154), new Vector2(242, 52), false);
-        audioTab.onClick.AddListener(() => ShowTab(controls: false));
-        controlsTab = MakeButton("Controls", panel.transform, new Vector2(135, 154), new Vector2(242, 52), false);
-        controlsTab.onClick.AddListener(() => ShowTab(controls: true));
+        audioTab = MakeButton("Audio", panel.transform, new Vector2(-255, 154), new Vector2(230, 52), false);
+        audioTab.onClick.AddListener(() => ShowTab(Tab.Audio));
+        controlsTab = MakeButton("Controls", panel.transform, new Vector2(0, 154), new Vector2(230, 52), false);
+        controlsTab.onClick.AddListener(() => ShowTab(Tab.Controls));
+        serverTab = MakeButton("Servers", panel.transform, new Vector2(255, 154), new Vector2(230, 52), false);
+        serverTab.onClick.AddListener(() => ShowTab(Tab.Servers));
         Image marker = MakeImage("Selected tab", panel.transform, CrystalText.Accent);
         marker.raycastTarget = false;
         tabMarker = marker.rectTransform;
 
         audioPage = CreatePage("Audio options");
         controlsPage = CreatePage("Controls help");
+        serverPage = CreatePage("Online server options");
+        serverName = CreateServerLabel("Selected server", 62, 33);
+        serverAddress = CreateServerLabel("Server address", 12, 22);
+        serverStatus = CreateServerLabel("Server status", -45, 25);
+        nextServer = MakeButton("Change Server", serverPage.transform, new Vector2(-150, -125), new Vector2(270, 54), false);
+        nextServer.onClick.AddListener(() =>
+        {
+            lan?.CycleServer();
+            CheckServer();
+        });
+        checkServer = MakeButton("Check Connection", serverPage.transform, new Vector2(150, -125), new Vector2(270, 54), false);
+        checkServer.onClick.AddListener(CheckServer);
+
+        Image toast = MakeImage("Server availability notice", transform, new Color32(12, 25, 42, 247));
+        MenuTheme.StyleLightCard(toast, .97f);
+        toast.raycastTarget = false;
+        toast.rectTransform.anchorMin = toast.rectTransform.anchorMax = new Vector2(.5f, 1f);
+        Place(toast.rectTransform, new Vector2(0, -112), new Vector2(770, 124));
+        Text toastTitle = MakeText(LANController.ServerUnavailableMessage, toast.transform, 32);
+        CrystalText.Apply(toastTitle, display: true);
+        Place(toastTitle.rectTransform, new Vector2(0, 24), new Vector2(720, 47));
+        Text toastDetail = MakeText(LANController.ServerUnavailableDetail, toast.transform, 24);
+        Place(toastDetail.rectTransform, new Vector2(0, -22), new Vector2(720, 39));
+        serverToast = toast.gameObject.AddComponent<CanvasGroup>();
+        serverToast.blocksRaycasts = false;
+        serverToast.interactable = false;
+        toast.gameObject.SetActive(false);
         Text guide = MakeText("Control bindings", controlsPage.transform, 29);
         guide.text = "A / D    Move left / right\nSpace    Jump\nClick    Attack\nT    Transform with a full beast meter\n\nPress Attack repeatedly to recover when unconscious.";
         guide.alignment = TextAnchor.MiddleLeft;
@@ -107,7 +148,7 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
         quitLabel = quitButton.GetComponentInChildren<Text>();
         quitButton.onClick.AddListener(QuitMatch);
         RefreshQuitButton();
-        ShowTab(controls: false, selectTab: false);
+        ShowTab(Tab.Audio, selectTab: false);
         overlay.gameObject.SetActive(false);
     }
 
@@ -132,7 +173,7 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
         returnFocus = opener;
         RefreshQuitButton();
         overlay.gameObject.SetActive(true);
-        ShowTab(controls: false);
+        ShowTab(Tab.Audio);
     }
 
     public void Close()
@@ -155,13 +196,81 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
         return page;
     }
 
-    private void ShowTab(bool controls, bool selectTab = true)
+    private void ShowTab(Tab tab, bool selectTab = true)
     {
-        audioPage.SetActive(!controls);
-        controlsPage.SetActive(controls);
-        Place(tabMarker, new Vector2(controls ? 135 : -135, 118), new Vector2(200, 4));
+        currentTab = tab;
+        audioPage.SetActive(tab == Tab.Audio);
+        controlsPage.SetActive(tab == Tab.Controls);
+        serverPage.SetActive(tab == Tab.Servers);
+        Place(tabMarker, new Vector2(((int)tab - 1) * 255, 118), new Vector2(200, 4));
+        if (tab == Tab.Servers) CheckServer();
         SetTabNavigation();
-        if (selectTab) (controls ? controlsTab : audioTab).Select();
+        if (selectTab) (tab == Tab.Audio ? audioTab : tab == Tab.Controls ? controlsTab : serverTab).Select();
+    }
+
+    private Text CreateServerLabel(string label, float y, int size)
+    {
+        var text = MakeText(label, serverPage.transform, size);
+        Place(text.rectTransform, new Vector2(0, y), new Vector2(730, 45));
+        text.resizeTextForBestFit = true;
+        text.resizeTextMinSize = 16;
+        text.resizeTextMaxSize = size;
+        return text;
+    }
+
+    private void CheckServer()
+    {
+        if (lan == null) lan = FindFirstObjectByType<LANController>();
+        if (lan == null) return;
+        StartCoroutine(lan.CheckOnlineAvailability(null, refresh: true));
+        RefreshServerPage();
+    }
+
+    private void RefreshServerPage()
+    {
+        if (lan == null) return;
+        string status = lan.OnlineStatus switch
+        {
+            LANController.ServerStatus.Available => $"Available · {lan.ServerResponseMilliseconds:0} ms",
+            LANController.ServerStatus.Checking => "Checking connection…",
+            LANController.ServerStatus.Incompatible => "Server version doesn’t match this game.",
+            LANController.ServerStatus.Unreachable => "Server unavailable.",
+            _ => "Connection not checked."
+        };
+        if (serverStatus.text != status) serverStatus.text = status;
+        if (serverName.text != lan.ServerName) serverName.text = lan.ServerName;
+        string address = lan.ServerBase?.AbsoluteUri.TrimEnd('/') ?? "";
+        if (serverAddress.text != address) serverAddress.text = address;
+        bool canChange = lan.CanChangeServer;
+        bool canCheck = lan.ServerBase != null && lan.OnlineStatus != LANController.ServerStatus.Checking;
+        if (nextServer.interactable != canChange || checkServer.interactable != canCheck)
+        {
+            nextServer.interactable = canChange;
+            checkServer.interactable = canCheck;
+            SetTabNavigation();
+        }
+    }
+
+    internal static void ShowServerUnavailable()
+    {
+        var options = FindFirstObjectByType<LocalAudioSettingsUI>();
+        if (options == null) return;
+        if (options.toastRoutine != null) options.StopCoroutine(options.toastRoutine);
+        options.toastRoutine = options.StartCoroutine(options.ServerNotice());
+    }
+
+    private System.Collections.IEnumerator ServerNotice()
+    {
+        serverToast.gameObject.SetActive(true);
+        serverToast.alpha = 1f;
+        yield return new WaitForSecondsRealtime(3f);
+        for (float elapsed = 0; elapsed < .3f; elapsed += Time.unscaledDeltaTime)
+        {
+            serverToast.alpha = 1f - elapsed / .3f;
+            yield return null;
+        }
+        serverToast.gameObject.SetActive(false);
+        toastRoutine = null;
     }
 
     private void QuitMatch()
@@ -191,16 +300,20 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
 
     private void SetTabNavigation()
     {
-        bool controls = controlsPage.activeSelf;
-        Selectable first = controls ? backButton : musicSlider;
-        Selectable last = controls ? controlsTab : effectsSlider;
+        Selectable serverControl = nextServer.interactable ? nextServer :
+            checkServer.interactable ? checkServer : backButton;
+        Selectable first = currentTab == Tab.Audio ? musicSlider : currentTab == Tab.Servers ? serverControl : backButton;
+        Selectable last = currentTab == Tab.Audio ? effectsSlider : currentTab == Tab.Servers ? serverControl : controlsTab;
         Button quit = quitButton.gameObject.activeSelf ? quitButton : null;
         SetNavigation(audioTab, null, first, right: controlsTab);
-        SetNavigation(controlsTab, null, first, left: audioTab);
+        SetNavigation(controlsTab, null, first, left: audioTab, right: serverTab);
+        SetNavigation(serverTab, null, first, left: controlsTab);
+        SetNavigation(nextServer, serverTab, backButton, right: checkServer.interactable ? checkServer : null);
+        SetNavigation(checkServer, serverTab, backButton, left: nextServer.interactable ? nextServer : null);
         SetNavigation(musicSlider, audioTab, effectsSlider);
         SetNavigation(effectsSlider, musicSlider, backButton);
-        SetNavigation(backButton, last, null, right: quit);
-        SetNavigation(quitButton, last, null, left: backButton);
+        SetNavigation(backButton, last == backButton ? serverTab : last, null, right: quit);
+        SetNavigation(quitButton, last == backButton ? serverTab : last, null, left: backButton);
     }
 
     private static void SetNavigation(Selectable item, Selectable up, Selectable down,
@@ -221,6 +334,7 @@ public sealed class LocalAudioSettingsUI : MonoBehaviour
         bool show = ShowGameplayButton;
         if (openButton.gameObject.activeSelf != show) openButton.gameObject.SetActive(show);
         if (IsOpen && quitButton.gameObject.activeSelf != IsInMatch) RefreshQuitButton();
+        if (IsOpen && currentTab == Tab.Servers) RefreshServerPage();
         if (music == null)
         {
             music = FindFirstObjectByType<BeastBrawlMusicManager>();

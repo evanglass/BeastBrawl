@@ -149,8 +149,13 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: '::'
   port: 7777
-  onlineAddress: 129.146.35.223.sslip.io
-  onlinePort: 443
+  onlineServers:
+  - name: Main Server
+    baseUrl: https://129.146.35.223.sslip.io
+  - name: AWS Server
+    baseUrl: https://server.daratsianakis.com
+  - name: Local Benchmark
+    baseUrl: http://127.0.0.1:18774
   dedicatedServerPort: 18774
   discoveryPort: 47777
   discoveryDuration: 2
@@ -5695,11 +5700,11 @@ MonoBehaviour:
   snakeBiteDelay: 0.25
   hawkBoomRange: 75
   hawkBoomHalfAngle: 15
-  hawkCornerSpeed: 30
+  hawkCornerSpeed: 55
   hawkAimSpeed: 90
   hawkBoomKnockback: 58
   unconsciousHawkKnockbackMultiplier: 1
-  hawkFlightSpeed: 7
+  hawkFlightSpeed: 9
   hawkFlightDuration: 2
   blackBearMoveSpeedMultiplier: 0.5
   blackBearPunchDamageMultiplier: 3
@@ -6293,7 +6298,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Unity.Netcode.Runtime::Unity.Netcode.NetworkManager
   NetworkManagerExpanded: 0
   NetworkConfig:
-    ProtocolVersion: 0
+    ProtocolVersion: 1
     NetworkTransport: {fileID: 1831406327}
     PlayerPrefab: {fileID: 6449394127706505497, guid: ad870cd7958161d4a8dbd5e0576b7ddd, type: 3}
     Prefabs:
@@ -6430,10 +6435,6 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::SceneLoader
   menuScene: MainMenu
-  arenaScenes:
-  - Arena_001
-  - Arena_02
-  - Arena_03
 --- !u!1 &2141051634
 GameObject:
   m_ObjectHideFlags: 0

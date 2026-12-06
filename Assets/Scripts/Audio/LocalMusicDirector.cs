@@ -19,6 +19,7 @@ public sealed class LocalMusicDirector : MonoBehaviour
 
     [Header("Menu music")]
     [SerializeField] private AudioClip menuMusic;
+    [SerializeField] private AudioClip startupAmbience;
     [SerializeField] private string menuSceneName = "MainMenu";
     [SerializeField, Range(0f, 1f)] private float menuMusicVolume = .7f;
     [SerializeField, Min(.05f)] private float menuFadeSeconds = 1.5f;
@@ -50,6 +51,74 @@ public sealed class LocalMusicDirector : MonoBehaviour
     private MusicMasterGain menuMasterGain;
     private Coroutine menuFade;
     private float menuFadeLevel;
+    private bool openingComic;
+    private AudioSource ambienceSource;
+    private Coroutine ambienceFade;
+
+    internal static void BeginMenuStartup()
+    {
+        if (instance == null || instance.openingComic) return;
+        instance.openingComic = true;
+        instance.StartMenuTrack(1.8f);
+        instance.StartAmbience();
+    }
+
+    internal static void EndMenuStartup()
+    {
+        if (instance == null || !instance.openingComic) return;
+        instance.openingComic = false;
+        instance.FadeStartupAmbience();
+    }
+
+    private void StartAmbience()
+    {
+        if (startupAmbience == null) return;
+        var ambience = new GameObject("Startup ambience");
+        ambience.transform.SetParent(transform, false);
+        ambienceSource = ambience.AddComponent<AudioSource>();
+        ambienceSource.playOnAwake = false;
+        ambienceSource.spatialBlend = 0f;
+        ambienceSource.clip = startupAmbience;
+        ambienceSource.volume = 0f;
+        ambienceSource.Play();
+        ambienceFade = StartCoroutine(IntroduceAmbience());
+    }
+
+    private IEnumerator IntroduceAmbience()
+    {
+        var effects = FindFirstObjectByType<CharacterSfxManager>();
+        float gain = .12f * (effects != null ? effects.MasterVolume : 1f);
+        for (float elapsed = 0f; elapsed < .85f; elapsed += Time.unscaledDeltaTime)
+        {
+            ambienceSource.volume = gain * Mathf.SmoothStep(0f, 1f, elapsed / .85f);
+            yield return null;
+        }
+        ambienceSource.volume = gain;
+        yield return new WaitForSecondsRealtime(Mathf.Clamp(startupAmbience.length - 1.45f, 0f, 2f));
+        yield return FadeOutAmbience();
+        ambienceFade = null;
+    }
+
+    private void FadeStartupAmbience()
+    {
+        if (ambienceSource == null) return;
+        if (ambienceFade != null) StopCoroutine(ambienceFade);
+        ambienceFade = StartCoroutine(FadeOutAmbience());
+    }
+
+    private IEnumerator FadeOutAmbience()
+    {
+        float gain = ambienceSource.volume;
+        for (float elapsed = 0f; elapsed < .55f; elapsed += Time.unscaledDeltaTime)
+        {
+            ambienceSource.volume = Mathf.Lerp(gain, 0f, elapsed / .55f);
+            yield return null;
+        }
+        ambienceSource.Stop();
+        Destroy(ambienceSource.gameObject);
+        ambienceSource = null;
+    }
+
 
     private void Awake()
     {
@@ -127,6 +196,11 @@ public sealed class LocalMusicDirector : MonoBehaviour
 
     public void PlayMenuMusic()
     {
+        if (!openingComic) StartMenuTrack(.3f);
+    }
+
+    private void StartMenuTrack(float fadeSeconds)
+    {
         if (menuSource == null || menuMusic == null) return;
         if (menuFade != null) StopCoroutine(menuFade);
         if (!menuSource.isPlaying)
@@ -136,7 +210,7 @@ public sealed class LocalMusicDirector : MonoBehaviour
             menuSource.volume = 0f;
             menuSource.Play();
         }
-        menuFade = StartCoroutine(FadeMenu(1f, .3f, false));
+        menuFade = StartCoroutine(FadeMenu(1f, fadeSeconds, false));
     }
 
     public void FadeMenuMusicOut(float duration = -1f)

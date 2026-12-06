@@ -161,6 +161,7 @@ MonoBehaviour:
   drumSoloBars: 4
   calmFadeSeconds: 0.5
   menuMusic: {fileID: 8300000, guid: 63d01ae02662448e934e0145026e0a9a, type: 3}
+  startupAmbience: {fileID: 8300000, guid: c88ff959edce4fb7b59b9edb7b102e89, type: 3}
   menuSceneName: MainMenu
   menuMusicVolume: 0.7
   menuFadeSeconds: 1.5

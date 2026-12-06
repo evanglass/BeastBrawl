@@ -30,6 +30,12 @@ public sealed class LocalControllerMenus : MonoBehaviour
     }
 
     private InputActionMap restrictedMap;
+    private InputAction submitAction;
+    private InputAction clickAction;
+    private static InputDevice menuDevice;
+    private static int menuDeviceFrame = -1;
+    internal static InputDevice OpeningDevice => menuDeviceFrame <= Time.frameCount &&
+        Time.frameCount - menuDeviceFrame <= 1 ? menuDevice : null;
     private InputDevice restrictedPrimary;
     private Keyboard restrictedKeyboard;
     private Mouse restrictedMouse;
@@ -46,12 +52,13 @@ public sealed class LocalControllerMenus : MonoBehaviour
         if (events == null || !events.isActiveAndEnabled) return;
         var input = events.GetComponent<InputSystemUIInputModule>();
         if (input == null || !input.isActiveAndEnabled) return;
+        TrackMenuInput(input.submit?.action, input.leftClick?.action);
         ConfigureSubmit(input.submit != null ? input.submit.action : null);
         ConfigureNavigate(input.move != null ? input.move.action : null);
         ConfigureCancel(input.cancel != null ? input.cancel.action : null);
         if (IsRockCandy(MenuJoystick)) ConfigureHat(input.move != null ? input.move.action : null, false);
         RestrictMenuDevices(input.move?.action?.actionMap);
-        if (MenuIntro.Active)
+        if (StudioOpening.Active || MenuIntro.Active)
         {
             events.SetSelectedGameObject(null);
             return;
@@ -59,6 +66,7 @@ public sealed class LocalControllerMenus : MonoBehaviour
 
         if (PausePressed())
         {
+            if (QuitConfirmation.IsOpen) return;
             var settings = FindFirstObjectByType<LocalAudioSettingsUI>();
             if (settings != null) settings.Toggle();
             return;
@@ -69,6 +77,14 @@ public sealed class LocalControllerMenus : MonoBehaviour
             events.currentSelectedGameObject.TryGetComponent<InputField>(out var field) && field.isFocused;
         if ((BackPressed() || (!editing && Keyboard.current?.escapeKey.wasPressedThisFrame == true)) && TryGoBack()) return;
 
+        var keyboard = Keyboard.current;
+        bool keyboardNavigation = keyboard?.upArrowKey.wasPressedThisFrame == true ||
+            keyboard?.downArrowKey.wasPressedThisFrame == true ||
+            keyboard?.enterKey.wasPressedThisFrame == true ||
+            keyboard?.spaceKey.wasPressedThisFrame == true;
+        if (keyboardNavigation && events.currentSelectedGameObject == null)
+            FindFirstObjectByType<MainMenuLayout>()?.SelectPrimaryIfNeeded();
+
         if (LocalGameSession.Current?.JoinedDeviceThisFrame == true || !ControllerUsed()) return;
         var selected = events.currentSelectedGameObject;
         if (selected != null && selected.activeInHierarchy)
@@ -77,7 +93,11 @@ public sealed class LocalControllerMenus : MonoBehaviour
             if (selectable != null && selectable.IsInteractable())
             {
                 selected.GetComponent<MenuControlHighlight>()?.RestoreControllerFocus();
-                if (JoystickSubmitPressed()) ExecuteEvents.Execute(selected, new BaseEventData(events), ExecuteEvents.submitHandler);
+                if (JoystickSubmitPressed())
+                {
+                    RememberDevice(MenuJoystick);
+                    ExecuteEvents.Execute(selected, new BaseEventData(events), ExecuteEvents.submitHandler);
+                }
                 return;
             }
         }
@@ -106,12 +126,42 @@ public sealed class LocalControllerMenus : MonoBehaviour
         if (fallback != null) events.SetSelectedGameObject(fallback.gameObject);
     }
 
+    private void TrackMenuInput(InputAction submit, InputAction click)
+    {
+        if (submit != submitAction)
+        {
+            if (submitAction != null) submitAction.performed -= RememberInput;
+            submitAction = submit;
+            if (submitAction != null) submitAction.performed += RememberInput;
+        }
+        if (click != clickAction)
+        {
+            if (clickAction != null) clickAction.performed -= RememberInput;
+            clickAction = click;
+            if (clickAction != null) clickAction.performed += RememberInput;
+        }
+    }
+
+    private void OnDestroy() => TrackMenuInput(null, null);
+
+    private static void RememberInput(InputAction.CallbackContext context) => RememberDevice(context.control.device);
+
+    private static void RememberDevice(InputDevice device)
+    {
+        menuDevice = device;
+        menuDeviceFrame = Time.frameCount;
+    }
+
     private void RestrictMenuDevices(InputActionMap map)
     {
-        bool restricted = LocalGameSession.Current?.RestrictNavigation == true;
-        InputDevice primary = restricted ? LocalGameSession.Current.Primary : null;
-        Keyboard keyboard = restricted ? Keyboard.current : null;
-        Mouse mouse = restricted ? Mouse.current : null;
+        var party = LocalGameSession.Current;
+        bool restricted = party?.RestrictNavigation == true;
+        InputDevice primary = restricted ? party.Primary : null;
+        // Retain mouse navigation while assembling the party. In a match, only
+        // Player 1's devices can operate shared lobby and results controls.
+        bool editingParty = restricted && !party.InMatch;
+        Keyboard keyboard = editingParty ? Keyboard.current : primary as Keyboard;
+        Mouse mouse = editingParty ? Mouse.current : restricted ? party.PrimaryMouse : null;
         if (!restricted) map = null;
         if (map == restrictedMap && primary == restrictedPrimary && keyboard == restrictedKeyboard && mouse == restrictedMouse)
             return;
@@ -128,14 +178,8 @@ public sealed class LocalControllerMenus : MonoBehaviour
         map.devices = new UnityEngine.InputSystem.Utilities.ReadOnlyArray<InputDevice>(devices.ToArray());
     }
 
-    private static bool BackPressed()
-    {
-        var gamepad = MenuGamepad;
-        if (gamepad != null && gamepad.buttonEast.wasPressedThisFrame) return true;
-        var joystick = MenuJoystick;
-        var right = joystick != null ? joystick.TryGetChildControl<UnityEngine.InputSystem.Controls.ButtonControl>(IsRockCandy(joystick) ? "Button 3" : "Button 2") : null;
-        return right != null && right.wasPressedThisFrame;
-    }
+    private static bool BackPressed() =>
+        LocalGameSession.ControllerBack(MenuGamepad) || LocalGameSession.ControllerBack(MenuJoystick);
 
     private static bool TryGoBack()
     {
@@ -227,11 +271,7 @@ public sealed class LocalControllerMenus : MonoBehaviour
         return bottom != null && bottom.wasPressedThisFrame;
     }
 
-    private static bool IsRockCandy(Joystick joystick)
-    {
-        return joystick != null && joystick.description.product != null &&
-            joystick.description.product.IndexOf("Rock Candy Wired Controller for Nintendo Switch", System.StringComparison.OrdinalIgnoreCase) >= 0;
-    }
+    internal static bool IsRockCandy(Joystick joystick) => LocalGameSession.IsRockCandy(joystick);
 
     private static bool JoystickSubmitPressed()
     {

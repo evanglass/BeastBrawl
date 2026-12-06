@@ -4,7 +4,9 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 
 /// <summary>Each game instance frames its locally observed fighters independently.</summary>
+#if !UNITY_SERVER
 [RequireComponent(typeof(Camera))]
+#endif
 [DefaultExecutionOrder(-50)]
 public class SharedArenaCamera : MonoBehaviour
 {
@@ -42,8 +44,11 @@ public class SharedArenaCamera : MonoBehaviour
     private readonly List<ArenaCameraClusters.Fighter> samples = new(8);
     private readonly List<ulong> visibleMembers = new(8);
     private readonly HashSet<ulong> localFighters = new();
+    private readonly Dictionary<ulong, float> aerialFraming = new();
+    private readonly List<ulong> inactiveAerialFighters = new(8);
     private readonly List<ulong> orderedLocalFighters = new(4);
     private readonly List<ArenaCameraClusters.Group> localGroups = new(4);
+    private readonly ArenaCameraClusters.Group sharedGroup = new();
     private readonly List<AdditionalView> extraViews = new(3);
 
     private sealed class AdditionalView
@@ -67,14 +72,20 @@ public class SharedArenaCamera : MonoBehaviour
 
     private void Awake()
     {
+#if UNITY_SERVER && !UNITY_EDITOR
+        // Dedicated builds strip cameras and audio listeners from gameplay scenes.
+        enabled = false;
+#else
         arenaCamera = GetComponent<Camera>();
         // Avoid Unity's bright default blue when an arena has not rendered behind the camera.
         arenaCamera.backgroundColor = new Color(.035f, .055f, .075f, 1f);
         previousMode = mode;
+#endif
     }
 
     private void OnEnable()
     {
+        if (arenaCamera == null) return;
         active = this;
         SceneManager.sceneLoaded += OnSceneLoaded;
         SceneManager.sceneUnloaded += OnSceneUnloaded;
@@ -101,9 +112,15 @@ public class SharedArenaCamera : MonoBehaviour
     private void ResetClusters()
     {
         clusters.Reset();
+        sharedGroup.Members.Clear();
+        aerialFraming.Clear();
         visibleMembers.Clear();
         trackingFighters = false;
-        if (arenaCamera != null) arenaCamera.rect = new Rect(0, 0, 1, 1);
+        if (arenaCamera != null)
+        {
+            arenaCamera.rect = new Rect(0, 0, 1, 1);
+            arenaCamera.ResetAspect();
+        }
         foreach (var view in extraViews)
             if (view.Camera != null)
             {
@@ -152,7 +169,7 @@ public class SharedArenaCamera : MonoBehaviour
     private void LateUpdate()
     {
 #if UNITY_SERVER && !UNITY_EDITOR
-        if (arenaCamera.enabled) arenaCamera.enabled = false;
+        if (arenaCamera != null && arenaCamera.enabled) arenaCamera.enabled = false;
         if (TryGetComponent<AudioListener>(out var listener) && listener.enabled) listener.enabled = false;
         return;
 #else
@@ -176,16 +193,16 @@ public class SharedArenaCamera : MonoBehaviour
         {
             // Hold the arena overview until the round begins placing fighters.
             if (!networkMatch || match.CurrentPhase >= MatchManager.MatchPhase.RoundCountdown)
-                TrackCluster(network);
+                TrackCluster(network, sharedView: networkMatch && match.IsLocalGame);
             return;
         }
 
-        TrackLegacy();
+        TrackShared();
 #endif
     }
 
-    // Original shared framing, still used by the Legacy mode.
-    private void TrackLegacy()
+    // Legacy framing for standalone arena previews.
+    private void TrackShared()
     {
         var fighters = FindObjectsByType<PlayerNetworkBridge>(FindObjectsSortMode.None);
         Vector2 center = Vector2.zero;
@@ -225,7 +242,7 @@ public class SharedArenaCamera : MonoBehaviour
         trackingFighters = true;
     }
 
-    private void TrackCluster(NetworkManager network)
+    private void TrackCluster(NetworkManager network, bool sharedView)
     {
         if (network == null || !network.IsClient) return;
         samples.Clear();
@@ -234,13 +251,15 @@ public class SharedArenaCamera : MonoBehaviour
         foreach (var fighter in PlayerNetworkBridge.All)
         {
             if (fighter == null || !fighter.IsSpawned || fighter.Eliminated) continue;
-            if (fighter.HasLocalInput)
+            if (!sharedView && fighter.IsOwner && !fighter.IsBotControlled)
             {
                 localFighters.Add(fighter.NetworkObjectId);
                 orderedLocalFighters.Add(fighter.NetworkObjectId);
             }
             samples.Add(new ArenaCameraClusters.Fighter(fighter.NetworkObjectId, FighterBounds(fighter)));
+            if (!sharedView) UpdateAerialFraming(fighter);
         }
+        RemoveInactiveAerialFighters();
         if (samples.Count == 0)
         {
             if (clusters.FighterCount != 0) ResetClusters();
@@ -260,15 +279,26 @@ public class SharedArenaCamera : MonoBehaviour
         Vector2 padding = new(horizontalPadding, verticalPadding);
         float normalMaximum = Mathf.Max(minimumSize, splitSize, mergeSize);
         samples.Sort((a, b) => a.Id.CompareTo(b.Id));
-        clusters.Update(samples, mergeDistance, Mathf.Max(mergeDistance, splitDistance), localFighters);
-        orderedLocalFighters.Sort();
         localGroups.Clear();
-        foreach (ulong id in orderedLocalFighters)
+        ArenaCameraClusters.Group group;
+        if (sharedView)
         {
-            var localGroup = clusters.FindGroup(id);
-            if (localGroup != null && !localGroups.Contains(localGroup)) localGroups.Add(localGroup);
+            // A local match is a single group, regardless of distance between fighters.
+            sharedGroup.Members.Clear();
+            foreach (var sample in samples) sharedGroup.Members.Add(sample.Id);
+            group = sharedGroup;
         }
-        var group = localGroups.Count != 0 ? localGroups[0] : clusters.SpectatorGroup();
+        else
+        {
+            clusters.Update(samples, mergeDistance, Mathf.Max(mergeDistance, splitDistance), localFighters);
+            orderedLocalFighters.Sort();
+            foreach (ulong id in orderedLocalFighters)
+            {
+                var localGroup = clusters.FindGroup(id);
+                if (localGroup != null && !localGroups.Contains(localGroup)) localGroups.Add(localGroup);
+            }
+            group = localGroups.Count != 0 ? localGroups[0] : clusters.SpectatorGroup();
+        }
         if (group == null) return;
 
         int viewCount = Mathf.Max(1, localGroups.Count);
@@ -283,23 +313,62 @@ public class SharedArenaCamera : MonoBehaviour
         UpdateExtraViews(viewCount, padding, normalMaximum);
         float aspect = Mathf.Max(arenaCamera.aspect, .01f);
         Bounds framing = ArenaCameraClusters.GetBounds(group, samples);
-        float incomingSize = SizeAt(framing, transform.position, aspect);
+        Bounds expanded = FrameAerialFighters(group, framing);
+        float incomingSize = SizeAt(expanded, transform.position, aspect);
         bool openingView = trackingFighters && incomingSize > arenaCamera.orthographicSize;
-        Bounds? visible = PrepareFraming(group, framing, aspect, openingView);
+        Bounds? visible = sharedView ? framing : PrepareFraming(group, framing, aspect, openingView);
+        if (aerialFraming.Count != 0)
+            visible = FrameAerialFighters(group, visible ?? framing);
         bool finalTwo = samples.Count == 2;
         float minimum = group.Members.Count == 2 ? Mathf.Max(minimumSize, pairMinimumSize) : minimumSize;
         float maximum = Mathf.Max(minimum, finalTwo ? finalTwoMaximumSize : normalMaximum, normalMaximum);
         // A distant shared view may need more room than the normal engagement zoom allows.
-        float required = ArenaCameraClusters.SizeFor(framing, aspect, padding);
-        float fightersOnly = ArenaCameraClusters.SizeFor(framing, aspect, Vector2.zero) + .15f;
+        float required = ArenaCameraClusters.SizeFor(expanded, aspect, padding);
+        float fightersOnly = ArenaCameraClusters.SizeFor(expanded, aspect, Vector2.zero) + .15f;
         float targetSize = Mathf.Max(Mathf.Clamp(required, minimum, maximum), fightersOnly);
-        Vector2 target = framing.center;
+        Vector2 target = expanded.center;
         if (hasArenaBounds && !finalTwo)
-            target = KeepVisible(ConstrainView(target, arenaBounds, targetSize, aspect), framing, targetSize, aspect);
+            target = KeepVisible(ConstrainView(target, arenaBounds, targetSize, aspect), expanded, targetSize, aspect);
         // Open toward the incoming group from the current view while the center pans over.
         if (openingView)
             targetSize = Mathf.Max(targetSize, incomingSize + .15f);
         MoveClusterCamera(target, targetSize, visible);
+    }
+
+    private void UpdateAerialFraming(PlayerNetworkBridge fighter)
+    {
+        bool airborne = fighter.TryGetComponent(out EagleVisual eagle) &&
+            eagle.CurrentPhase != EagleVisual.Phase.Inactive;
+        ulong id = fighter.NetworkObjectId;
+        aerialFraming.TryGetValue(id, out float weight);
+        if (!airborne && weight <= 0f) return;
+        float duration = airborne ? .32f : .65f;
+        float next = Mathf.MoveTowards(weight, airborne ? 1f : 0f, Time.unscaledDeltaTime / duration);
+        if (next > 0f) aerialFraming[id] = next;
+        else aerialFraming.Remove(id);
+    }
+
+    private void RemoveInactiveAerialFighters()
+    {
+        inactiveAerialFighters.Clear();
+        foreach (ulong id in aerialFraming.Keys)
+            if (ArenaCameraClusters.Find(samples, id) < 0) inactiveAerialFighters.Add(id);
+        foreach (ulong id in inactiveAerialFighters) aerialFraming.Remove(id);
+    }
+
+    private Bounds FrameAerialFighters(ArenaCameraClusters.Group group, Bounds framing)
+    {
+        // Widen each view independently. A map-wide attack does not merge camera clusters.
+        Bounds result = framing;
+        foreach (var sample in samples)
+        {
+            if (group.Members.Contains(sample.Id) || !aerialFraming.TryGetValue(sample.Id, out float amount))
+                continue;
+            float weight = Mathf.SmoothStep(0f, 1f, amount);
+            result.Encapsulate(Vector3.Lerp(framing.min, sample.Bounds.min, weight));
+            result.Encapsulate(Vector3.Lerp(framing.max, sample.Bounds.max, weight));
+        }
+        return result;
     }
 
     private void UpdateExtraViews(int viewCount, Vector2 padding, float normalMaximum)
@@ -339,7 +408,7 @@ public class SharedArenaCamera : MonoBehaviour
             }
 
             float aspect = Mathf.Max(.01f, extra.aspect);
-            Bounds framing = ArenaCameraClusters.GetBounds(group, samples);
+            Bounds framing = FrameAerialFighters(group, ArenaCameraClusters.GetBounds(group, samples));
             float minimum = group.Members.Count == 2 ? Mathf.Max(minimumSize, pairMinimumSize) : minimumSize;
             float size = Mathf.Max(
                 Mathf.Clamp(ArenaCameraClusters.SizeFor(framing, aspect, padding), minimum, normalMaximum),
@@ -390,9 +459,9 @@ public class SharedArenaCamera : MonoBehaviour
             Bounds bounds = samples[ArenaCameraClusters.Find(samples, id)].Bounds;
             if (!visibleMembers.Contains(id))
             {
-                if (bounds.max.x < center.x - halfWidth || bounds.min.x > center.x + halfWidth ||
-                    bounds.max.y < center.y - halfHeight || bounds.min.y > center.y + halfHeight)
-                    continue;
+                bool offscreen = bounds.max.x < center.x - halfWidth || bounds.min.x > center.x + halfWidth ||
+                    bounds.max.y < center.y - halfHeight || bounds.min.y > center.y + halfHeight;
+                if (offscreen && !localFighters.Contains(id)) continue;
                 visibleMembers.Add(id);
             }
             Bounds combined = visible ?? bounds;

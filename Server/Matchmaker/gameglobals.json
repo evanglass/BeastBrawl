@@ -1,7 +1,7 @@
 {
   "consciousnessRecoveryRate": 5,
   "consciousnessRecoveryPerPress": 5,
-  "consciousnessLossMultiplier": 0.4,
+  "consciousnessLossMultiplier": 2,
   "boundaryY": -22,
   "moveSpeed": 15,
   "acceleration": 60,
@@ -13,7 +13,7 @@
   "punchDamage": 20,
   "punchCooldown": 0.2,
   "punchReach": 1,
-  "punchKnockback": { "x": 20, "y": 10 },
+  "punchKnockback": {"x": 20, "y": 10},
   "unconsciousPunchKnockbackMultiplier": { "x": 1, "y": 1 },
   "beastMeterGainRate": 2,
   "beastMeterGainPerHit": 15,

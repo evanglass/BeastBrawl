@@ -36,11 +36,11 @@ internal static class MenuView
         return button;
     }
 
-    internal static Button CreateBack(Button template, Transform parent, System.Action action)
+    internal static Button CreateBack(Button template, Transform parent, System.Action action, bool dock = true)
     {
         Button back = CreateMenuButton(template, parent, "Back", action);
         back.gameObject.AddComponent<MenuBackAction>();
-        StyleBackButton(back);
+        StyleBackButton(back, dock);
         return back;
     }
 

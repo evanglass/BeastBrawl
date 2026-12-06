@@ -71,7 +71,19 @@ internal sealed class ArenaCameraClusters
         }
         (previousLinks, links) = (links, previousLinks);
 
-        JoinLoneFighters(fighters, localFighters);
+        if (localFighters != null && localFighters.Count > 1)
+        {
+            Group party = null;
+            foreach (var fighter in fighters)
+            {
+                if (!localFighters.Contains(fighter.Id)) continue;
+                Group group = FindGroup(fighter.Id);
+                if (party == null) party = group;
+                else if (party != group) Join(party, group);
+            }
+        }
+
+        JoinLoneFighters(fighters);
     }
 
     internal Group FindGroup(ulong id)
@@ -81,7 +93,7 @@ internal sealed class ArenaCameraClusters
         return null;
     }
 
-    private void JoinLoneFighters(List<Fighter> fighters, HashSet<ulong> localFighters)
+    private void JoinLoneFighters(List<Fighter> fighters)
     {
         while (groups.Count > 1)
         {
@@ -91,8 +103,7 @@ internal sealed class ArenaCameraClusters
             for (int i = 0; i < groups.Count; i++)
             {
                 var candidate = groups[i];
-                if (candidate.Members.Count != 1 ||
-                    (localFighters?.Count > 1 && localFighters.Contains(candidate.Members[0]))) continue;
+                if (candidate.Members.Count != 1) continue;
                 Bounds bounds = fighters[Find(fighters, candidate.Members[0])].Bounds;
                 for (int j = 0; j < groups.Count; j++)
                 {

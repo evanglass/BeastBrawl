@@ -4,6 +4,7 @@ using UnityEngine.UI;
 internal static class CrystalText
 {
     // Keep the Apollo accent and use a cooler purple for results names.
+    internal static readonly Color32 WarmWhite = new(244, 232, 211, 255);
     internal static readonly Color32 Accent = new(218, 134, 62, 255);
     internal static readonly Color32 PlayerName = new(167, 128, 220, 255);
     private static readonly Color32 Shadow = new(52, 28, 39, 255);

@@ -20,11 +20,18 @@ public sealed class LocalCustomGameUI : MonoBehaviour
     private LocalGameSession party;
     private string partyDestination;
     private bool openingConnection;
+    private bool checkingOnlineAction;
+    private bool attemptUsesOnline;
+    private int observedServerRevision;
     private bool sentJoinRequest;
     private bool reopenParty;
     private LANController.LANGameInfo[] lanListings = Array.Empty<LANController.LANGameInfo>();
     private string lanAddress = "";
     private string joinedFrom;
+    private readonly Text[] localPlayerCards = new Text[LocalGameSession.MaxPlayers];
+    private readonly Button[] removeLocalPlayers = new Button[LocalGameSession.MaxPlayers];
+    private Button addLocalKeyboard;
+    private int[] offlineRoster;
     private string page;
     private string playerName = "";
     private string message = "";
@@ -43,9 +50,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
     private bool simulation;
     private string simulationRounds = "10";
 #endif
-    private static readonly string[] scenes = SceneLoader.CustomArenas;
-    private readonly string[] names = { "Arena 1", "Arena 2", "Arena 3", "Forest", "Enchanted Forest" };
-    private readonly bool[] selected = { true, true, true, false, true };
+    private int? selectedArenas;
     public bool IsOpen => screen != null;
 
     public void Open(bool isVirtualPlayer)
@@ -53,8 +58,13 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         virtualPlayer = isVirtualPlayer;
         if (Application.platform == RuntimePlatform.WebGLPlayer) hostConnection = Connection.Online;
         lan = GetComponent<LANController>();
+        observedServerRevision = lan?.ServerRevision ?? 0;
+        lan?.WarmOnlineAvailability();
         party = GetComponent<LocalGameSession>();
         if (party == null) party = gameObject.AddComponent<LocalGameSession>();
+#if !UNITY_SERVER || UNITY_EDITOR
+        party.AssignPrimary(LocalControllerMenus.OpeningDevice);
+#endif
         menu = FindFirstObjectByType<LANConnect>();
         if (menu == null || menu.LocalMainMenu == null) return;
         buttonTemplate = menu.LocalMainMenu.GetComponentInChildren<Button>(true);
@@ -77,7 +87,11 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         party?.StopEditing();
         page = next;
         waitingForMembership = false;
-        if (screen != null) Destroy(screen);
+        if (screen != null)
+        {
+            screen.SetActive(false);
+            Destroy(screen);
+        }
         menu.LocalMainMenu.SetActive(false);
         screen = new GameObject("Custom Game Screen", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         screen.transform.SetParent(menu.LocalMainMenu.transform.parent, false);
@@ -91,13 +105,17 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 #endif
         screen.transform.SetAsLastSibling();
         Draw();
-        if (next == "party" && !openingConnection && !waitingForMembership)
+        if (next == "play" && Application.platform != RuntimePlatform.WebGLPlayer)
+            party.Edit(LocalGameSession.MaxPlayers, RefreshLocalPlayers, CanEditParty);
+        else if (next == "host" && hostConnection == Connection.Local && !openingConnection)
+            party.Edit(LocalGameSession.MaxPlayers, null, CanEditParty);
+        else if (next == "party" && !openingConnection && !waitingForMembership)
             party.Edit(PartyLimit(), () => { if (page == "party" && screen != null) Show("party"); });
     }
 
-    private RectTransform Place(GameObject item, float x, float y, float width, float height)
+    private RectTransform Place(GameObject item, float x, float y, float width, float height, Transform parent = null)
     {
-        item.transform.SetParent(screen.transform, false);
+        item.transform.SetParent(parent != null ? parent : screen.transform, false);
         var r = (RectTransform)item.transform;
         r.anchorMin = r.anchorMax = new Vector2(.5f, .5f);
         r.pivot = new Vector2(.5f, .5f);
@@ -106,10 +124,10 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         return r;
     }
 
-    private Text Label(string text, float x, float y, float width, int size = 30)
+    private Text Label(string text, float x, float y, float width, int size = 30, Transform parent = null)
     {
         var go = new GameObject("Label", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
-        Place(go, x, y, width, 54);
+        Place(go, x, y, width, 54, parent);
         var label = go.GetComponent<Text>();
         label.font = font; label.fontSize = size; label.color = Color.white;
         label.alignment = TextAnchor.MiddleCenter; label.text = text; label.raycastTarget = false;
@@ -124,21 +142,25 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 #endif
     }
 
-    private void Action(string text, float x, float y, float width, UnityEngine.Events.UnityAction action)
+    private Button Action(string text, float x, float y, float width, UnityEngine.Events.UnityAction action, Transform parent = null)
     {
-        if (buttonTemplate == null) return;
-        var button = Instantiate(buttonTemplate, screen.transform);
+        if (buttonTemplate == null) return null;
+        var button = Instantiate(buttonTemplate, parent != null ? parent : screen.transform);
         button.gameObject.name = text;
-        Place(button.gameObject, x, y, width, 62);
+        Place(button.gameObject, x, y, width, 62, parent);
         button.gameObject.SetActive(true);
         button.onClick = new Button.ButtonClickedEvent();
-        button.onClick.AddListener(action);
+        button.onClick.AddListener(() =>
+        {
+            if (!party.JoinedDeviceThisFrame) action();
+        });
 #if !UNITY_SERVER || UNITY_EDITOR
         if (text == "Back") MenuTheme.StyleBackButton(button);
         else MenuTheme.StyleButton(button);
 #endif
         var label = button.GetComponentInChildren<Text>(true);
         if (label != null) { label.text = text; label.fontSize = 27; }
+        return button;
     }
 
     private void TextField(string objectName, string value, float x, float y, float width, Action<string> changed)
@@ -191,8 +213,11 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         if (page == "play")
         {
             Title("PLAY GAME", 0, 320, 800, 48);
-            Action("Online Game", 0, 160, 620, () => OpenParty("quick"));
-            Action("Custom Game", 0, 60, 620, () => Back("custom"));
+            bool showLocalPlayers = Application.platform != RuntimePlatform.WebGLPlayer;
+            float actionsX = showLocalPlayers ? 395 : 0;
+            Action("Online Game", actionsX, 160, 550, () => CheckOnlineThen(() => OpenParty("quick")));
+            Action("Custom Game", actionsX, 60, 550, () => Back("custom"));
+            if (showLocalPlayers) DrawLocalPlayers();
             Action("Back", 0, -300, 400, () => Back(""));
         }
         else if (page == "custom")
@@ -228,6 +253,84 @@ public sealed class LocalCustomGameUI : MonoBehaviour
             DrawHost();
         }
         if (!string.IsNullOrEmpty(message)) CrystalText.Apply(Label(message, 0, -360, 1200, 24));
+    }
+
+    private bool CanEditParty()
+    {
+        if (!IsOpen || openingConnection || waitingForMembership) return false;
+#if UNITY_EDITOR
+        if (page == "host" && simulation) return false;
+#endif
+#if !UNITY_SERVER || UNITY_EDITOR
+        if (FindFirstObjectByType<LocalAudioSettingsUI>()?.IsOpen == true) return false;
+#endif
+        return true;
+    }
+
+    private void DrawLocalPlayers()
+    {
+        var panel = new GameObject("Local Players", typeof(RectTransform), typeof(Image));
+        Place(panel, -350, 12, 720, 532);
+        var frame = panel.GetComponent<Image>();
+        frame.color = new Color32(15, 30, 46, 245);
+        frame.raycastTarget = false;
+#if !UNITY_SERVER || UNITY_EDITOR
+        MenuTheme.StyleLightCard(frame, .97f);
+#endif
+        CrystalText.Apply(Label("LOCAL PLAYERS", 0, 216, 600, 33, panel.transform), display: true);
+        Label("Controller: Confirm to join · Back to leave", 0, 165, 650, 24, panel.transform);
+
+        for (int i = 0; i < localPlayerCards.Length; i++)
+        {
+            int index = i;
+            float y = 100 - i * 66;
+            var row = new GameObject("Local player slot " + (i + 1), typeof(RectTransform), typeof(Image));
+            Place(row, 0, y, 640, 58, panel.transform);
+            var card = row.GetComponent<Image>();
+            card.color = new Color32(18, 37, 52, 255);
+            card.raycastTarget = false;
+#if !UNITY_SERVER || UNITY_EDITOR
+            MenuTheme.StyleLightCard(card, .9f);
+#endif
+            var slot = Label("", -72, 0, 430, 23, row.transform);
+            slot.alignment = TextAnchor.MiddleLeft;
+            slot.resizeTextForBestFit = true;
+            slot.resizeTextMinSize = 15;
+            slot.resizeTextMaxSize = 23;
+            localPlayerCards[i] = slot;
+            removeLocalPlayers[i] = Action("Remove", 227, 0, 135, () =>
+            {
+                if (index < party.Count)
+                {
+                    party.Remove(index);
+                    if (addLocalKeyboard?.IsInteractable() == true) addLocalKeyboard.Select();
+                    else screen.transform.Find("Custom Game")?.GetComponent<Button>()?.Select();
+                }
+            }, row.transform);
+            if (removeLocalPlayers[i] != null)
+                ((RectTransform)removeLocalPlayers[i].transform).sizeDelta = new Vector2(135, 46);
+        }
+
+        addLocalKeyboard = Action("Add Keyboard & Mouse", 0, -188, 445, party.AddKeyboard, panel.transform);
+        RefreshLocalPlayers();
+    }
+
+    private void RefreshLocalPlayers()
+    {
+        for (int i = 0; i < localPlayerCards.Length; i++)
+        {
+            var card = localPlayerCards[i];
+            if (card == null) continue;
+            bool joined = i < party.Count;
+            string value = joined ? $"{party.NameAt(i)}  ·  {party.DeviceLabel(i)}" : $"Player {i + 1}  ·  Open";
+            if (card.text != value) card.text = value;
+            bool removable = joined && i > 0;
+            if (removeLocalPlayers[i] != null && removeLocalPlayers[i].gameObject.activeSelf != removable)
+                removeLocalPlayers[i].gameObject.SetActive(removable);
+        }
+        if (addLocalKeyboard != null)
+            addLocalKeyboard.interactable = !party.HasKeyboard && (party.Count < LocalGameSession.MaxPlayers ||
+                party.HasMissingDevice);
     }
 
     private void DrawBrowser()
@@ -295,21 +398,75 @@ public sealed class LocalCustomGameUI : MonoBehaviour
             return;
         }
         lan.CancelFindGames();
-        refreshRoutine = StartCoroutine(lan.BrowseCustomLobbies((result, error) =>
+        refreshRoutine = StartCoroutine(RefreshOnlineList());
+    }
+
+    private System.Collections.IEnumerator RefreshOnlineList()
+    {
+        listings = Array.Empty<CustomLobbyListing>();
+        selectedLobby = -1;
+        browserPage = 0;
+        int revision = lan.ServerRevision;
+        bool available = false;
+        if (!lan.UsesEditorLobbyBrowser)
+            yield return lan.CheckOnlineAvailability(result => available = result);
+        if (screen == null || page != "join" || browseLan || revision != lan.ServerRevision) yield break;
+        if (!available && !lan.UsesEditorLobbyBrowser)
         {
-            if (screen == null || page != "join" || browseLan || waitingForMembership) return;
+            message = "";
+            Show("join");
+            ShowUnavailable();
+            yield break;
+        }
+
+        yield return lan.BrowseCustomLobbies((result, error) =>
+        {
+            if (screen == null || page != "join" || browseLan || waitingForMembership || revision != lan.ServerRevision) return;
             listings = result;
             selectedLobby = -1;
             browserPage = 0;
-            message = error ?? "";
+            message = error == LANController.ServerUnavailableMessage ? "" : error ?? "";
             Show("join");
-        }));
+            if (error == LANController.ServerUnavailableMessage) ShowUnavailable();
+        });
     }
 
     private void JoinSelected()
     {
-        if (selectedLobby >= 0 && selectedLobby < listings.Length) OpenParty("join");
-        else { message = "Select a lobby first."; Show("join"); }
+        if (selectedLobby < 0 || selectedLobby >= listings.Length)
+        {
+            message = "Select a lobby first.";
+            Show("join");
+            return;
+        }
+        if (browseLan || lan.UsesEditorLobbyBrowser) OpenParty("join");
+        else CheckOnlineThen(() => OpenParty("join"));
+    }
+
+    private void CheckOnlineThen(Action action, bool refresh = false)
+    {
+        if (checkingOnlineAction || lan == null) return;
+        StartCoroutine(CheckOnlineAction(action, refresh));
+    }
+
+    private System.Collections.IEnumerator CheckOnlineAction(Action action, bool refresh)
+    {
+        checkingOnlineAction = true;
+        bool available = false;
+        var source = screen;
+        int revision = lan.ServerRevision;
+        yield return lan.CheckOnlineAvailability(result => available = result, refresh);
+        checkingOnlineAction = false;
+        if (screen == null || screen != source || revision != lan.ServerRevision) yield break;
+        if (available) action();
+        else ShowUnavailable();
+    }
+
+    private static void ShowUnavailable()
+    {
+#if !UNITY_SERVER || UNITY_EDITOR
+        LocalAudioSettingsUI.ShowServerUnavailable();
+#endif
     }
 
     private void OpenParty(string destination)
@@ -333,7 +490,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
             float y = 160 - i * 82;
             Label(party.DeviceLabel(i), -440, y, 420, 23);
             TextField("Player " + (i + 1) + " name", party.NameAt(i), 0, y, 460, value => party.SetName(member, value));
-            Action("Remove", 405, y, 210, () => party.Remove(member));
+            if (member > 0) Action("Remove", 405, y, 210, () => party.Remove(member));
         }
         Action("Add Keyboard and Mouse", -330, -205, 550, party.AddKeyboard);
         Action(partyDestination == "quick" ? "Find Match" : partyDestination == "host" ? "Open Lobby" : "Join Lobby",
@@ -363,18 +520,30 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         }
 
         string[] names = spectating ? Array.Empty<string>() : party.Names();
+        bool online = partyDestination == "quick" || (host && hostConnection == Connection.Online) ||
+            (partyDestination == "join" && !browseLan && !lan.UsesEditorLobbyBrowser);
+        if (online) CheckOnlineThen(() => StartPartyConnection(names, host, true), refresh: true);
+        else StartPartyConnection(names, host, false);
+    }
+
+    private void StartPartyConnection(string[] names, bool host, bool online)
+    {
+        attemptUsesOnline = online;
         playerName = names.Length > 0 ? names[0] : "Spectator";
         lan.SetPlayerName(playerName);
         if (host && hostConnection != Connection.Online)
         {
             openingConnection = true;
             message = "Opening lobby…";
-            Show("party");
-            StartCoroutine(lan.StartCustomHost(hostConnection == Connection.Local, names, started =>
+            bool offline = hostConnection == Connection.Local;
+            string target = offline ? "host" : "party";
+            Show(target);
+            DisableSetupInputs(allowBack: false);
+            StartCoroutine(lan.StartCustomHost(offline, names, started =>
             {
                 openingConnection = false;
-                if (started) WaitForLobby("party", "Opening lobby…", isPublic: true, configure: true);
-                else { message = "Could not start the local host. Close any active game first."; Show("party"); }
+                if (started) WaitForLobby(target, "Opening lobby…", isPublic: true, configure: true);
+                else { message = "Could not start the local host. Close any active game first."; Show(target); }
             }));
             return;
         }
@@ -418,7 +587,12 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         }
 
         if (connected) WaitForLobby("party", quick ? "Finding a match…" : "Joining lobby…", isPublic: true, configure: host);
-        else { message = "Could not start the connection. Check for an active game or try again."; Show("party"); }
+        else
+        {
+            message = attemptUsesOnline ? "" : "Could not start the connection. Check for an active game or try again.";
+            Show("party");
+            if (attemptUsesOnline) ShowUnavailable();
+        }
     }
 
     private void WaitForLobby(string target, string status, bool isPublic, bool configure = false)
@@ -431,8 +605,13 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         waitingForMembership = true;
         party.StopEditing();
         membershipDeadline = Time.unscaledTime + (isPublic ? 40f : 5f);
+        DisableSetupInputs(allowBack: true);
+    }
+
+    private void DisableSetupInputs(bool allowBack)
+    {
         foreach (var button in screen.GetComponentsInChildren<Button>())
-            if (button.name != "Back") button.interactable = false;
+            if (!allowBack || button.name != "Back") button.interactable = false;
         foreach (var input in screen.GetComponentsInChildren<InputField>())
             input.interactable = false;
     }
@@ -456,28 +635,46 @@ public sealed class LocalCustomGameUI : MonoBehaviour
                 Show("host");
             });
         }
+        var content = MatchContent.Current;
+        selectedArenas ??= content.DefaultArenaMask();
         Title("ARENAS", -410, 200, 420, 28);
-        for (int i = 0; i < scenes.Length; i++)
+        int arenaRow = 0;
+        for (int i = 0; i < SceneLoader.CustomArenas.Length; i++)
         {
-            int index = i;
-            bool available = SceneUtility.GetBuildIndexByScenePath("Assets/Scenes/" + scenes[i] + ".unity") >= 0;
-            Action((selected[i] ? "✓  " : "○  ") + names[i] + (available ? "" : " (unavailable)"),
-                -410, 134 - i * 65, 440, () => {
-                    if (available) selected[index] = !selected[index];
-                    else message = "This arena is not enabled in the active build profile.";
-                    Show(page);
+            if (!content.IsArenaAvailable(i)) continue;
+            int bit = 1 << i;
+            Action(((selectedArenas.Value & bit) != 0 ? "✓  " : "○  ") + MatchContent.ArenaNames[i],
+                -410, 134 - arenaRow++ * 65, 440, () =>
+                {
+                    selectedArenas = selectedArenas.Value ^ bit;
+                    Show("host");
                 });
         }
+        if (arenaRow == 0) Label("No arenas are enabled for this build.", -410, 134, 500, 24);
+
         bool botsOnly = false;
 #if UNITY_EDITOR
         botsOnly = simulation;
 #endif
         Title(botsOnly ? "SIMULATION OPTIONS" : "MATCH OPTIONS", 390, 210, 690, 28);
-        Action(MatchRules.ModeLabel(mode, teamSize), 390, 145, 530, () =>
+        bool freeForAll = content.IsModeEnabled(MatchGameMode.FreeForAll);
+        bool teamFight = content.IsModeEnabled(MatchGameMode.TeamFight);
+        if (!freeForAll && !teamFight)
         {
-            mode = mode == MatchGameMode.TeamFight ? MatchGameMode.FreeForAll : MatchGameMode.TeamFight;
-            Show("host");
-        });
+            Label("No custom game modes are enabled.", 390, 145, 550, 24);
+            Action("Back", -325, -325, 330, () => Back("custom"));
+            return;
+        }
+        if (!content.IsModeEnabled(mode)) mode = freeForAll ? MatchGameMode.FreeForAll : MatchGameMode.TeamFight;
+        if (freeForAll && teamFight)
+            Action(MatchRules.ModeLabel(mode, teamSize), 390, 145, 530, () =>
+            {
+                mode = mode == MatchGameMode.TeamFight ? MatchGameMode.FreeForAll : MatchGameMode.TeamFight;
+                Show("host");
+            });
+        else
+            Label(MatchRules.ModeLabel(mode, teamSize), 390, 145, 530, 27);
+
         Action(mode == MatchGameMode.TeamFight ? $"Team size: {teamSize}v{teamSize}" : "Lobby size: " + capacity,
             390, 72, 530, () =>
             {
@@ -494,21 +691,34 @@ public sealed class LocalCustomGameUI : MonoBehaviour
             int team = MatchRules.TeamForSlot(mode, teamSize, i);
             int row = team == 0 ? i : i % teamSize;
             float x = team == 0 ? 390 : team == 1 ? 220 : 566;
-            // Resizing teams can move a saved Team 2 choice into another slot.
-            if (roster[i] > 0 && !MatchRules.CharacterAllowed(roster[i], team))
-                roster[i] = (int)PlayerVisual.OriginalCharacter((PlayerVisual.Character)roster[i]);
+            int firstBot = MatchRules.NextCharacter(MatchRules.Human, team, bot: true);
+            bool hasHumans = !botsOnly && MatchRules.NextCharacter(MatchRules.Human, team) != MatchRules.Human;
+            if (roster[i] > 0 && !MatchRules.CharacterAllowed(roster[i], team, bot: true))
+            {
+                int replacement = MatchRules.ReplacementCharacter(roster[i], team, bot: true);
+                roster[i] = replacement != MatchRules.Human ? replacement : MatchRules.Human;
+            }
+            if (firstBot == MatchRules.Human && roster[i] == MatchRules.RandomBot) roster[i] = MatchRules.Human;
+            if (!hasHumans && firstBot != MatchRules.Human && roster[i] == MatchRules.Human)
+                roster[i] = MatchRules.RandomBot;
+
+            string prefix = $"{(team > 0 ? "T" + team + " · " : "")}{row + 1}: ";
+            if (!hasHumans && firstBot == MatchRules.Human)
+            {
+                Label(prefix + "No eligible fighters", x, -5 - row * 67, team == 0 ? 520 : 330, 24);
+                continue;
+            }
             string value = roster[i] == MatchRules.Human ? (hostConnection == Connection.Local ? "Local Human" : "Human / Open") :
                 roster[i] == MatchRules.RandomBot ? "Random Bot" : PlayerVisual.CharacterName((PlayerVisual.Character)roster[i]) + " Bot";
-            Action($"{(team > 0 ? "T" + team + " · " : "")}{row + 1}: {value}", x, -5 - row * 67,
-                team == 0 ? 520 : 330, () =>
-                {
-                    int choice = roster[slot];
-                    int next = MatchRules.NextCharacter(choice, team);
-                    roster[slot] = choice == MatchRules.RandomBot
-                        ? (botsOnly ? (int)PlayerVisual.Character.Eagle : MatchRules.Human)
-                        : (next == MatchRules.Human ? MatchRules.RandomBot : next);
-                    Show("host");
-                });
+            Action(prefix + value, x, -5 - row * 67, team == 0 ? 520 : 330, () =>
+            {
+                int choice = roster[slot];
+                int next = MatchRules.NextCharacter(choice, team, bot: true);
+                roster[slot] = choice == MatchRules.RandomBot
+                    ? (hasHumans ? MatchRules.Human : firstBot)
+                    : next == MatchRules.Human && firstBot != MatchRules.Human ? MatchRules.RandomBot : next;
+                Show("host");
+            });
         }
 #if UNITY_EDITOR
         if (simulation)
@@ -531,7 +741,7 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 #endif
         {
             Action("Crystals to win: " + wins, -409, -250, 440, () => { wins = wins % 3 + 1; Show("host"); });
-            Action("Set Up Local Party", 315, -325, 455, OpenLobby);
+            Action(hostConnection == Connection.Local ? "Start Local Game" : "Set Up Local Party", 315, -325, 455, OpenLobby);
         }
         Action("Back", -325, -325, 330, () => Back("custom"));
     }
@@ -549,6 +759,18 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         var network = NetworkManager.Singleton;
         var match = FindFirstObjectByType<MatchManager>();
         if (FindFirstObjectByType<SceneLoader>()?.ReturningToMenu == true) return;
+        if (screen != null && page == "play" && addLocalKeyboard != null) RefreshLocalPlayers();
+        if (lan != null && observedServerRevision != lan.ServerRevision)
+        {
+            observedServerRevision = lan.ServerRevision;
+            if (screen != null && !browseLan && !openingConnection && !waitingForMembership &&
+                (page == "join" || (page == "party" && partyDestination == "join")))
+            {
+                if (page != "join") Back("join");
+                RefreshList();
+                return;
+            }
+        }
         if (joinedWaitingLobby)
         {
             if (match != null && match.IsSpawned && match.CurrentPhase >= MatchManager.MatchPhase.LoadingArena)
@@ -583,9 +805,11 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         string reason = network?.DisconnectReason;
         if (publicConnection && network?.IsListening == true) StartCoroutine(CloseFailedConnection());
         publicConnection = sendHostSettings = false;
-        message = !string.IsNullOrWhiteSpace(reason) ? reason :
+        bool connectionFailed = attemptUsesOnline && network?.IsConnectedClient != true && string.IsNullOrWhiteSpace(reason);
+        message = connectionFailed ? "" : !string.IsNullOrWhiteSpace(reason) ? reason :
             partyDestination == "host" ? "Could not open the lobby." : "Could not join. Check capacity and try again.";
         Show(page);
+        if (connectionFailed) ShowUnavailable();
     }
 
     private System.Collections.IEnumerator CloseFailedConnection()
@@ -607,8 +831,9 @@ public sealed class LocalCustomGameUI : MonoBehaviour
     private int SelectedArenaMask()
     {
         int arenaMask = 0;
-        for (int i = 0; i < scenes.Length; i++)
-            if (selected[i] && SceneUtility.GetBuildIndexByScenePath("Assets/Scenes/" + scenes[i] + ".unity") >= 0)
+        int selected = selectedArenas ?? MatchContent.Current.DefaultArenaMask();
+        for (int i = 0; i < SceneLoader.CustomArenas.Length; i++)
+            if ((selected & (1 << i)) != 0 && MatchContent.Current.IsArenaAvailable(i))
                 arenaMask |= 1 << i;
         return arenaMask;
     }
@@ -656,7 +881,12 @@ public sealed class LocalCustomGameUI : MonoBehaviour
         reopenParty = false;
         if (source == "host" || source == "quick")
         {
-            if (playAgain) OpenParty(source);
+            if (playAgain && source == "host" && hostConnection == Connection.Local)
+            {
+                Back("host");
+                OpenLobby();
+            }
+            else if (playAgain) OpenParty(source);
             else Back(source == "host" ? "host" : "play");
         }
         else OpenBrowser();
@@ -664,15 +894,71 @@ public sealed class LocalCustomGameUI : MonoBehaviour
 
     private void OpenLobby()
     {
+        if (openingConnection || waitingForMembership) return;
         if (SelectedArenaMask() == 0)
         {
             message = "Select at least one available arena.";
             Show("host");
             return;
         }
-        OpenParty("host");
+        if (!MatchRules.ValidRoster(mode, teamSize, SelectedRoster(botsOnly: false), simulation: false))
+        {
+            message = "Every slot needs an eligible fighter. Check Match Content for this build.";
+            Show("host");
+            return;
+        }
+        if (hostConnection == Connection.Local)
+        {
+            StartOfflineLobby();
+            return;
+        }
+        if (hostConnection == Connection.Online) CheckOnlineThen(() => OpenParty("host"));
+        else OpenParty("host");
     }
 
-    private void SendLobbySettings(MatchManager match) =>
-        match.CreateCustomLobbyRpc(playerName, wins, mode, teamSize, SelectedArenaMask(), SelectedRoster(botsOnly: false));
+    private void StartOfflineLobby()
+    {
+        int[] roster = SelectedRoster(botsOnly: false);
+        int humanSlots = Array.FindAll(roster, slot => slot == MatchRules.Human).Length;
+        string[] names = Array.Empty<string>();
+        if (humanSlots > 0)
+        {
+            if (!party.CanEnter(1, humanSlots))
+            {
+                message = party.Count > humanSlots
+                    ? $"The match has {humanSlots} human slots. Remove a player or make more slots human."
+                    : "Join on Play Game before starting. Each local player needs a connected device.";
+                Show("host");
+                return;
+            }
+
+            names = party.Names();
+            int assigned = 0;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int slot = MatchRules.FindHumanSlot(mode, teamSize, roster, assigned);
+                assigned |= 1 << slot;
+            }
+            for (int slot = 0; slot < roster.Length; slot++)
+                if (roster[slot] == MatchRules.Human && (assigned & (1 << slot)) == 0)
+                    roster[slot] = MatchRules.RandomBot;
+
+            if (!MatchRules.ValidRoster(mode, teamSize, roster, simulation: false))
+            {
+                message = "An open slot has no eligible bots. Join more players or adjust the roster.";
+                Show("host");
+                return;
+            }
+        }
+        offlineRoster = roster;
+        partyDestination = "host";
+        StartPartyConnection(names, host: true, online: false);
+    }
+
+    private void SendLobbySettings(MatchManager match)
+    {
+        int[] roster = hostConnection == Connection.Local && offlineRoster != null
+            ? offlineRoster : SelectedRoster(botsOnly: false);
+        match.CreateCustomLobbyRpc(playerName, wins, mode, teamSize, SelectedArenaMask(), roster);
+    }
 }

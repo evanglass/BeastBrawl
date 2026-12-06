@@ -169,42 +169,35 @@ public class RoundManager : NetworkBehaviour
     private void CollectPlayers()
     {
         if (matchManager == null) matchManager = GetComponent<MatchManager>();
-        RemoveDisconnectedPlayers();
-
-        foreach (var client in NetworkManager.Singleton.ConnectedClientsList)
-        {
-            NetworkObject playerObject = client.PlayerObject;
-
-            if (playerObject == null)
-                continue;
-
-            if (playerObject == null || !playerObject.IsSpawned)
-                continue;
-
-            if (matchManager != null && matchManager.GetCharacterForObject(playerObject) == PlayerVisual.Character.None)
-                continue;
-
-            PlayerState playerState = playerObject.GetComponent<PlayerState>();
-
-            if (playerState != null && !players.Contains(playerObject))
-            {
-                players.Add(playerObject);
-            }
-
-        }
+        players.Clear();
 
         if (matchManager != null)
         {
-            foreach (var obj in NetworkManager.SpawnManager.SpawnedObjectsList)
-                if (obj.IsSpawned && !obj.IsPlayerObject && obj.GetComponent<PlayerState>() != null &&
-                    matchManager.GetCharacterForObject(obj) != PlayerVisual.Character.None && !players.Contains(obj))
-                    players.Add(obj);
+            if (matchManager.CurrentPhase != MatchManager.MatchPhase.RoundCountdown) return;
+            // A retained online fighter can still be marked as a PlayerObject after
+            // its old connection is gone. The match roster is the source of truth.
+            var spawned = NetworkManager.SpawnManager.SpawnedObjects;
+            for (int i = 0; i < matchManager.PlayerCount; i++)
+            {
+                var entry = matchManager.GetPlayer(i);
+                if (entry.character == PlayerVisual.Character.None ||
+                    !spawned.TryGetValue(entry.objectId, out var fighter) || !fighter.IsSpawned)
+                    return;
+                if (fighter.GetComponent<PlayerState>() != null && !players.Contains(fighter))
+                    players.Add(fighter);
+            }
+            if (players.Count != matchManager.PlayerCount) return;
         }
-        if (matchManager != null && matchManager.CurrentPhase != MatchManager.MatchPhase.RoundCountdown)
-            return;
-
-        if (matchManager != null && players.Any(player => matchManager.GetCharacterForObject(player) == PlayerVisual.Character.None))
-            return;
+        else
+        {
+            foreach (var client in NetworkManager.ConnectedClientsList)
+            {
+                var fighter = client.PlayerObject;
+                if (fighter != null && fighter.IsSpawned &&
+                    fighter.GetComponent<PlayerState>() != null && !players.Contains(fighter))
+                    players.Add(fighter);
+            }
+        }
 
         if (arenaReady && players.Count >= playersPerRound && players.Count <= spawnPositions.Count)
         {

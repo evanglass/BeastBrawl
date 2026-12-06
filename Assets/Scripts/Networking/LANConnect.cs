@@ -48,6 +48,7 @@ public class LANConnect : MonoBehaviour
 
     private NetworkManager networkManager;
     private bool connectingOnline;
+    private int onlineAttempt;
 
     public GameObject LocalMainMenu => mainMenu;
     public InputField LocalNameTemplate => onlineNameInput;
@@ -107,6 +108,7 @@ public class LANConnect : MonoBehaviour
     {
         onlineNameInput.text = lan != null ? lan.PlayerName : "";
         onlineStatusText.text = "";
+        lan?.WarmOnlineAvailability();
         mainMenu.SetActive(false);
         onlineMenu.SetActive(true);
     }
@@ -141,21 +143,29 @@ public class LANConnect : MonoBehaviour
         onlineStatusText.text = "Connecting...";
         connectingOnline = true;
 
-        if (!lan.JoinOnline())
-        {
-            connectingOnline = false;
-            onlineStatusText.text = "Could not start the connection.";
-        }
+        int request = ++onlineAttempt;
+        StartCoroutine(JoinWhenAvailable(request));
+    }
+
+    private System.Collections.IEnumerator JoinWhenAvailable(int request)
+    {
+        bool available = false;
+        yield return lan.CheckOnlineAvailability(result => available = result, refresh: true);
+        if (request != onlineAttempt || !onlineMenu.activeInHierarchy) yield break;
+        if (available && lan.JoinOnline()) yield break;
+        connectingOnline = false;
+        onlineStatusText.text = "";
+#if !UNITY_SERVER || UNITY_EDITOR
+        LocalAudioSettingsUI.ShowServerUnavailable();
+#endif
     }
 
     public void CloseOnline()
     {
+        onlineAttempt++;
         if (connectingOnline && networkManager != null && networkManager.IsListening)
-        {
-            connectingOnline = false;
             networkManager.Shutdown();
-        }
-
+        connectingOnline = false;
         onlineMenu.SetActive(false);
         mainMenu.SetActive(true);
     }
@@ -176,7 +186,10 @@ public class LANConnect : MonoBehaviour
 
         connectingOnline = false;
         string reason = networkManager.DisconnectReason;
-        onlineStatusText.text = string.IsNullOrWhiteSpace(reason) ? "Could not connect to the server." : reason;
+        onlineStatusText.text = reason ?? "";
+#if !UNITY_SERVER || UNITY_EDITOR
+        if (string.IsNullOrWhiteSpace(reason)) LocalAudioSettingsUI.ShowServerUnavailable();
+#endif
     }
 
     public void HostGame()

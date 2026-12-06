@@ -183,8 +183,10 @@ public class MatchManager : NetworkBehaviour
     {
         if (CurrentPhase != MatchPhase.Lobby || !IsTeamFight || !CustomAvailable || slots.Length != RequiredPlayers) return false;
         int index = FindHumanIndex(clientId, localSlot);
-        return index >= 0 && MatchRules.FindHumanSlot(GameMode, TeamSize, slots, OccupiedMask,
-            3 - players[index].team) >= 0;
+        if (index < 0) return false;
+        int team = 3 - players[index].team;
+        return MatchRules.NextCharacter(MatchRules.Human, team) != MatchRules.Human &&
+            MatchRules.FindHumanSlot(GameMode, TeamSize, slots, OccupiedMask, team) >= 0;
     }
 
     [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
@@ -196,35 +198,13 @@ public class MatchManager : NetworkBehaviour
         var player = players[index];
         player.team = 3 - player.team;
         player.slot = MatchRules.FindHumanSlot(GameMode, TeamSize, slots, OccupiedMask, player.team);
-        if (!MatchRules.CharacterAllowed((int)player.character, player.team))
-            player.character = PlayerVisual.OriginalCharacter(player.character);
+        player.character = PickHumanCharacter(player.team);
         players[index] = player;
         if (NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(player.objectId, out var fighter))
         {
             fighter.GetComponent<PlayerNetworkBridge>().SetTeam(player.team);
             fighter.GetComponent<PlayerVisual>().AssignCharacter((int)player.character);
         }
-        BroadcastRoster();
-    }
-
-    public bool CanChooseCustomCharacter(ulong clientId) =>
-        IsSpawned && customAvailable.Value &&
-        (CurrentPhase == MatchPhase.Lobby || CurrentPhase == MatchPhase.LobbyCountdown) &&
-        players.Exists(player => !player.isBot && player.clientId == clientId);
-
-    [Rpc(SendTo.Server, InvokePermission = RpcInvokePermission.Everyone)]
-    public void ChooseCustomCharacterRpc(int choice, int localSlot = 0, RpcParams rpcParams = default)
-    {
-        ulong clientId = rpcParams.Receive.SenderClientId;
-        if (!CanChooseCustomCharacter(clientId)) return;
-        int index = FindHumanIndex(clientId, localSlot);
-        if (index < 0) return;
-        var player = players[index];
-        if (!MatchRules.CharacterAllowed(choice, player.team)) return;
-        if (!NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(player.objectId, out var fighter)) return;
-        player.character = (PlayerVisual.Character)choice;
-        players[index] = player;
-        fighter.GetComponent<PlayerVisual>().AssignCharacter(choice);
         BroadcastRoster();
     }
 
@@ -237,7 +217,7 @@ public class MatchManager : NetworkBehaviour
             !lanController.CanConfigureCustomLobby(sender) ||
             !NetworkManager.ConnectedClients.ContainsKey(sender) || !ValidName(playerName) ||
             wins < 1 || wins > 3 || !MatchRules.ValidRoster(mode, size, roster, simulation: false) ||
-            arenaMask <= 0 || arenaMask >= (1 << SceneLoader.CustomArenas.Length) || sceneLoader == null ||
+            sceneLoader == null ||
             !TryGetArenas(arenaMask, out var arenas))
             return;
 
@@ -281,13 +261,12 @@ public class MatchManager : NetworkBehaviour
     private static bool TryGetArenas(int arenaMask, out List<string> arenas)
     {
         arenas = new List<string>();
+        if (arenaMask <= 0 || arenaMask >= (1 << SceneLoader.CustomArenas.Length)) return false;
         for (int i = 0; i < SceneLoader.CustomArenas.Length; i++)
         {
             if ((arenaMask & (1 << i)) == 0) continue;
-            string arena = SceneLoader.CustomArenas[i];
-            if (UnityEngine.SceneManagement.SceneUtility.GetBuildIndexByScenePath("Assets/Scenes/" + arena + ".unity") < 0)
-                return false;
-            arenas.Add(arena);
+            if (!MatchContent.Current.IsArenaAvailable(i)) return false;
+            arenas.Add(SceneLoader.CustomArenas[i]);
         }
 
         return arenas.Count > 0;
@@ -303,7 +282,7 @@ public class MatchManager : NetworkBehaviour
             if (characterId == MatchRules.Human) continue;
             int team = MatchRules.TeamForSlot(GameMode, TeamSize, slot);
             if (characterId == MatchRules.RandomBot)
-                characterId = MatchRules.RandomCharacter(team);
+                characterId = MatchRules.RandomBotCharacter(team);
 
             var obj = Instantiate(prefab).GetComponent<NetworkObject>();
             if (workers != null && workers.Count > 0)
@@ -712,7 +691,8 @@ public class MatchManager : NetworkBehaviour
             int slot = CustomGame ? MatchRules.FindHumanSlot(GameMode, TeamSize, slots, occupied) : 0;
             if (!CustomGame)
                 while ((occupied & (1 << slot)) != 0) slot++;
-            if (slot < 0) return false;
+            if (slot < 0 || MatchRules.NextCharacter(MatchRules.Human,
+                MatchRules.TeamForSlot(GameMode, TeamSize, slot)) == MatchRules.Human) return false;
             occupied |= 1 << slot;
             allocated[i] = slot;
         }
@@ -724,9 +704,10 @@ public class MatchManager : NetworkBehaviour
             {
                 int slot = allocated[i];
                 int team = MatchRules.TeamForSlot(GameMode, TeamSize, slot);
-                var character = PickHumanCharacter();
+                var character = PickHumanCharacter(team);
                 var fighter = Instantiate(prefab).GetComponent<NetworkObject>();
                 spawned.Add(fighter);
+                fighter.DontDestroyWithOwner = !IsHost;
                 fighter.SpawnWithOwnership(clientId);
                 fighter.GetComponent<PlayerNetworkBridge>().SetTeam(team);
                 fighter.GetComponent<PlayerVisual>().AssignCharacter((int)character);
@@ -749,16 +730,20 @@ public class MatchManager : NetworkBehaviour
         }
     }
 
-    private PlayerVisual.Character PickHumanCharacter()
+    private PlayerVisual.Character PickHumanCharacter(int team)
     {
-        var available = new List<PlayerVisual.Character>
+        var available = new List<PlayerVisual.Character>();
+        var unused = new List<PlayerVisual.Character>();
+        for (int id = MatchRules.NextCharacter(MatchRules.Human, team); id != MatchRules.Human;
+            id = MatchRules.NextCharacter(id, team))
         {
-            PlayerVisual.Character.Eagle, PlayerVisual.Character.Bear,
-            PlayerVisual.Character.Cougar, PlayerVisual.Character.Snake
-        };
-        foreach (var player in players) available.Remove(player.character);
-        return available.Count > 0 ? available[UnityEngine.Random.Range(0, available.Count)] :
-            (PlayerVisual.Character)UnityEngine.Random.Range((int)PlayerVisual.Character.Eagle, (int)PlayerVisual.Character.Snake + 1);
+            var character = (PlayerVisual.Character)id;
+            available.Add(character);
+            if (!players.Exists(player => player.character == character)) unused.Add(character);
+        }
+
+        var choices = unused.Count > 0 ? unused : available;
+        return choices.Count > 0 ? choices[UnityEngine.Random.Range(0, choices.Count)] : PlayerVisual.Character.None;
     }
 
     private bool RegisterHuman(ulong clientId, string name)
@@ -783,7 +768,8 @@ public class MatchManager : NetworkBehaviour
         if (slot < 0) return false;
         int team = MatchRules.TeamForSlot(GameMode, TeamSize, slot);
 
-        var character = PickHumanCharacter();
+        var character = PickHumanCharacter(team);
+        if (character == PlayerVisual.Character.None) return false;
         NetworkObject playerObject = NetworkManager.ConnectedClients[clientId].PlayerObject;
         if (playerObject == null && customLobbyMode)
         {
@@ -795,6 +781,9 @@ public class MatchManager : NetworkBehaviour
             playerObject.SpawnAsPlayerObject(clientId);
         }
         if (playerObject == null) return false;
+        // NGO cleans up client ownership before invoking the disconnect callback.
+        // Retain registered fighters on a dedicated server for an in-place bot handoff.
+        playerObject.DontDestroyWithOwner = !IsHost;
         players.Add(new LobbyPlayer { clientId = clientId, objectId = playerObject.NetworkObjectId, playerName = name, character = character, slot = slot, team = team });
         playerObject.GetComponent<PlayerNetworkBridge>().SetTeam(team);
         if (playerObject != null)
@@ -806,7 +795,7 @@ public class MatchManager : NetworkBehaviour
     private void RemoveDisconnectedPlayer(ulong clientId)
     {
         lanController?.ForgetParty(clientId);
-        if (NetworkManager.ShutdownInProgress || CurrentPhase == MatchPhase.MatchFinished)
+        if (NetworkManager.ShutdownInProgress)
             return;
 
         if (lobbyHost == clientId && (CurrentPhase == MatchPhase.Lobby || CurrentPhase == MatchPhase.LobbyCountdown))
@@ -815,7 +804,10 @@ public class MatchManager : NetworkBehaviour
             return;
         }
 
+        bool changed = false;
         bool removed = false;
+        bool takeover = !IsHost && CurrentPhase >= MatchPhase.LoadingArena &&
+            CurrentPhase <= MatchPhase.RoundResults;
 
         for (int i = players.Count - 1; i >= 0; i--)
         {
@@ -825,20 +817,37 @@ public class MatchManager : NetworkBehaviour
                 bot.OwnerClientId == clientId)
                 bot.RemoveOwnership();
 
-            if (!entry.isBot && entry.clientId == clientId)
+            if (entry.isBot || entry.clientId != clientId) continue;
+            changed = true;
+            NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(entry.objectId, out var fighter);
+            if (takeover && fighter != null && fighter.IsSpawned &&
+                fighter.TryGetComponent(out PlayerNetworkBridge bridge))
+            {
+                if (fighter.OwnerClientId != NetworkManager.ServerClientId) fighter.RemoveOwnership();
+                bridge.ClearBufferedInput();
+                bridge.MarkAsBot();
+                entry.isBot = true;
+                entry.ready = true;
+                entry.paired = false;
+                players[i] = entry;
+                continue;
+            }
+
+            // Preserve the final scoreboard, but release retained objects as clients leave.
+            if (CurrentPhase != MatchPhase.MatchFinished)
             {
                 players.RemoveAt(i);
-                if (entry.paired && NetworkManager.SpawnManager.SpawnedObjects.TryGetValue(entry.objectId, out var fighter) &&
-                    fighter.IsSpawned) fighter.Despawn();
                 removed = true;
             }
+            if (fighter != null && fighter.IsSpawned && (entry.paired || fighter.DontDestroyWithOwner))
+                fighter.Despawn();
         }
 
-        if (removed && IsSpawned)
+        if (changed && IsSpawned && CurrentPhase != MatchPhase.MatchFinished)
         {
             BroadcastRoster();
 
-            if ((!IsTeamFight || CurrentPhase != MatchPhase.Fighting) &&
+            if (removed && (!IsTeamFight || CurrentPhase != MatchPhase.Fighting) &&
                 CurrentPhase != MatchPhase.Lobby && CurrentPhase != MatchPhase.LobbyCountdown &&
                 CurrentPhase != MatchPhase.MatchFinished && CurrentPhase != MatchPhase.Aborted)
                 phase.Value = MatchPhase.Aborted;

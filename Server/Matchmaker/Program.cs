@@ -13,7 +13,14 @@ var rooms = new RoomManager(options, app.Logger);
 app.Lifetime.ApplicationStopping.Register(rooms.StopAll);
 app.UseWebSockets();
 
-app.MapGet("/health", () => Results.Ok(new { status = "ok" }));
+// Keep this version in sync with LANController.OnlineProtocol and matching Unity builds.
+const int onlineProtocol = 1;
+app.MapGet("/health", (HttpContext context) =>
+{
+    context.Response.Headers["Access-Control-Allow-Origin"] = "*";
+    context.Response.Headers["Cache-Control"] = "no-store";
+    return Results.Ok(new { status = "ok", service = "feral-matchmaker", protocol = onlineProtocol });
+});
 
 app.MapGet("/custom/lobbies", (HttpContext context) =>
 {

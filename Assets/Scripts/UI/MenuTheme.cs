@@ -6,6 +6,7 @@ using static MenuView;
 // Shared menu artwork and control styles.
 internal static class MenuTheme
 {
+    internal static readonly Color BackgroundTint = new(.7f, .7f, .7f, 1f);
     private static Sprite background;
     private static Sprite darkButtonTile, lightButtonTile, backPlaque, backPlaqueFocus;
 
@@ -14,10 +15,7 @@ internal static class MenuTheme
         Texture2D texture = Resources.Load<Texture2D>("MenuArt/" + name);
         if (texture == null) return null;
         texture.filterMode = FilterMode.Point;
-        // The supplied title has isolated stray pixels far to the right of the logo.
-        // Exclude that empty strip so the visible artwork is centered.
-        float width = name == "Title" ? Mathf.Min(265, texture.width) : texture.width;
-        return Sprite.Create(texture, new Rect(0, 0, width, texture.height), new Vector2(.5f, .5f));
+        return Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(.5f, .5f));
     }
 
     internal static void StyleButton(Button button) =>
@@ -136,7 +134,13 @@ internal static class MenuTheme
         if (background == null) background = LoadArt("Background");
         if (background == null) return;
         image.sprite = background;
-        image.color = Color.white;
+        image.color = BackgroundTint;
+        if (image.transform.Find("Backdrop atmosphere") != null) return;
+        var atmosphere = new GameObject("Backdrop atmosphere", typeof(RectTransform), typeof(CanvasRenderer));
+        atmosphere.transform.SetParent(image.transform, false);
+        atmosphere.transform.SetAsFirstSibling();
+        Stretch((RectTransform)atmosphere.transform);
+        atmosphere.AddComponent<MenuBackdrop>().Configure(image);
     }
 
 }
